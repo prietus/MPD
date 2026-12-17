@@ -101,7 +101,14 @@ directory, use the ``simple`` plugin with the setting
 
 - The directories contain the favorite albums, artists and tracks of
   the user and their playlists. Each artist directory contains all of
-  the artist's albums.
+  the artist's albums, and the directories :file:`Top Tracks`,
+  :file:`Radio`, :file:`Similar Artists` and :file:`Singles & EPs`.
+- :file:`Mixes` contains the mixes which Tidal has generated for the
+  user, and :file:`New Releases` contains new albums of their favorite
+  artists.
+- The directory :file:`Track Radio/ID` (which is not listed)
+  contains songs similar to the track with the given id, e.g. ``mpc
+  add "Tidal/Track Radio/59727857"``.
 - Searching covers the whole Tidal catalog (but Tidal limits the
   number of results). Tags which are unknown to Tidal's search, such
   as ``genre``, are only looked up in the user's favorite albums and

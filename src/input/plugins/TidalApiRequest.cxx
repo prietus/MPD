@@ -10,19 +10,30 @@
 
 using std::string_view_literals::operator""sv;
 
+static std::string
+MakeUrl(const TidalClient &client, std::string_view path)
+{
+	std::string_view base = client.GetBaseUrl();
+	if (path.starts_with("/v2/"sv) && base.ends_with("/v1"sv))
+		base.remove_suffix(3);
+
+	return fmt::format("{}{}"sv, base, path);
+}
+
 TidalApiRequest::TidalApiRequest(TidalClient &client,
 				 const TidalSession &session,
 				 std::string_view path,
 				 TidalApiHandler &_handler)
 	:StringResponseHandler(tidal_string_options),
 	 request(client.GetCurl(),
-		 fmt::format("{}{}"sv, client.GetBaseUrl(), path).c_str(),
+		 MakeUrl(client, path).c_str(),
 		 *this),
 	 handler(_handler),
 	 access_token(session.access_token)
 {
 	request_headers.Append(fmt::format("Authorization: Bearer {}"sv,
 					   access_token).c_str());
+
 	request.GetEasy().SetRequestHeaders(request_headers.Get());
 }
 

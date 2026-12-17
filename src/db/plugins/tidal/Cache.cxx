@@ -27,7 +27,11 @@ GetExpiry(std::string_view path, const TidalFetchResult &result) noexcept
 
 	if (path.starts_with("/users/"sv) ||
 	    path.starts_with("/playlists/"sv) ||
-	    path.starts_with("/search/"sv))
+	    path.starts_with("/search/"sv) ||
+	    path.starts_with("/pages/"sv) ||
+	    path.starts_with("/mixes/"sv) ||
+	    path.starts_with("/v2/feed/"sv) ||
+	    path.find("/radio?"sv) != path.npos)
 		return SHORT_EXPIRY;
 
 	return LONG_EXPIRY;

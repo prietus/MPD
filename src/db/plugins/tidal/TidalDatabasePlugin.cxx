@@ -20,6 +20,7 @@
 #include "song/StringFilter.hxx"
 #include "song/TagSongFilter.hxx"
 #include "tag/Builder.hxx"
+#include "util/CharUtil.hxx"
 #include "util/Domain.hxx"
 #include "util/RecursiveMap.hxx"
 #include "util/StringSplit.hxx"
@@ -28,6 +29,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <functional>
 #include <set>
 #include <string>
 #include <utility>
@@ -39,10 +41,20 @@ static constexpr Domain tidal_db_domain("tidal_db");
 /* the names of the top-level directories */
 static constexpr auto ALBUMS = "Albums"sv;
 static constexpr auto ARTISTS = "Artists"sv;
+static constexpr auto MIXES = "Mixes"sv;
+static constexpr auto NEW_RELEASES = "New Releases"sv;
 static constexpr auto PLAYLISTS = "Playlists"sv;
 static constexpr auto TRACKS = "Tracks"sv;
 
+/**
+ * This directory is not listed, because any track id can be appended to
+ * it.  It is meant to be used by scripts.
+ */
+static constexpr auto TRACK_RADIO = "Track Radio"sv;
+
 /* the names of special directories inside an artist */
+static constexpr auto RADIO = "Radio"sv;
+static constexpr auto SIMILAR = "Similar Artists"sv;
 static constexpr auto SINGLES = "Singles & EPs"sv;
 static constexpr auto TOP_TRACKS = "Top Tracks"sv;
 
@@ -209,12 +221,25 @@ private:
 			const VisitDirectory &visit_directory,
 			SongSink *sink) const;
 
+	void WalkArtists(std::string_view parent,
+			 std::span<const TidalArtist> artists,
+			 std::string_view rest, bool recursive,
+			 const VisitDirectory &visit_directory,
+			 SongSink *sink) const;
+
 	void WalkArtist(std::string_view path, const TidalArtist &artist,
 			std::string_view rest, bool recursive,
 			const VisitDirectory &visit_directory,
 			SongSink *sink) const;
 
-	void WalkPlaylists(std::string_view name, bool recursive,
+	/**
+	 * @param get_tracks a function which loads the tracks of a
+	 * playlist (or mix) with the given id
+	 */
+	void WalkPlaylists(std::string_view parent,
+			   std::span<const TidalPlaylist> playlists,
+			   const std::function<std::vector<TidalTrack>(std::string_view)> &get_tracks,
+			   std::string_view name, bool recursive,
 			   const VisitDirectory &visit_directory,
 			   SongSink *sink) const;
 
@@ -246,6 +271,14 @@ private:
 };
 
 } // anonymous namespace
+
+[[gnu::pure]]
+static bool
+IsTidalId(std::string_view s) noexcept
+{
+	return !s.empty() && s.size() <= 20 &&
+		std::all_of(s.begin(), s.end(), IsDigitASCII);
+}
 
 [[noreturn]]
 static void
@@ -349,6 +382,32 @@ TidalDatabase::WalkAlbums(std::string_view parent,
 }
 
 void
+TidalDatabase::WalkArtists(std::string_view parent,
+			   std::span<const TidalArtist> artists,
+			   std::string_view rest, bool recursive,
+			   const VisitDirectory &visit_directory,
+			   SongSink *sink) const
+{
+	const auto names = MakeTidalNames(artists);
+
+	if (rest.empty()) {
+		if (recursive && sink != nullptr)
+			throw std::runtime_error{"Too many songs; please choose an artist"};
+
+		for (const auto &i : names)
+			EmitDirectory(visit_directory, parent, i);
+		return;
+	}
+
+	const auto [name, in_artist] = Split(rest, '/');
+	const auto &artist = FindName(artists,
+				      std::span<const std::string>{names},
+				      name);
+	WalkArtist(fmt::format("{}/{}"sv, parent, name), artist,
+		   in_artist, recursive, visit_directory, sink);
+}
+
+void
 TidalDatabase::WalkArtist(std::string_view path, const TidalArtist &artist,
 			  std::string_view rest, bool recursive,
 			  const VisitDirectory &visit_directory,
@@ -367,10 +426,22 @@ TidalDatabase::WalkArtist(std::string_view path, const TidalArtist &artist,
 		return;
 	}
 
-	if (rest.empty()) {
-		EmitDirectory(visit_directory, path, TOP_TRACKS);
-		EmitDirectory(visit_directory, path, SINGLES);
+	if (rest == RADIO) {
+		if (sink != nullptr)
+			sink->Add(catalog.GetArtistRadio(artist.id));
+		return;
 	}
+
+	if (const auto [dir, name] = Split(rest, '/'); dir == SIMILAR) {
+		WalkArtists(fmt::format("{}/{}"sv, path, SIMILAR),
+			    catalog.GetSimilarArtists(artist.id),
+			    name, recursive, visit_directory, sink);
+		return;
+	}
+
+	if (rest.empty())
+		for (const auto i : {TOP_TRACKS, RADIO, SIMILAR, SINGLES})
+			EmitDirectory(visit_directory, path, i);
 
 	/* the special directories are not included in recursive walks,
 	   because most of their songs are on the albums as well */
@@ -379,28 +450,30 @@ TidalDatabase::WalkArtist(std::string_view path, const TidalArtist &artist,
 }
 
 void
-TidalDatabase::WalkPlaylists(std::string_view name, bool recursive,
+TidalDatabase::WalkPlaylists(std::string_view parent,
+			     std::span<const TidalPlaylist> playlists,
+			     const std::function<std::vector<TidalTrack>(std::string_view)> &get_tracks,
+			     std::string_view name, bool recursive,
 			     const VisitDirectory &visit_directory,
 			     SongSink *sink) const
 {
-	const auto playlists = catalog.GetPlaylists();
 	const auto names = MakeTidalNames(playlists);
 
 	if (!name.empty()) {
-		const auto &playlist = FindName(std::span<const TidalPlaylist>{playlists},
+		const auto &playlist = FindName(playlists,
 						std::span<const std::string>{names},
 						name);
 		if (sink != nullptr)
-			sink->AddPlaylist(catalog.GetPlaylistTracks(playlist.id));
+			sink->AddPlaylist(get_tracks(playlist.id));
 		return;
 	}
 
 	for (const auto &i : names)
-		EmitDirectory(visit_directory, PLAYLISTS, i);
+		EmitDirectory(visit_directory, parent, i);
 
 	if (recursive && sink != nullptr)
-		for (const auto &i : Limit(std::span<const TidalPlaylist>{playlists}, MAX_CONTAINERS))
-			sink->Add(catalog.GetPlaylistTracks(i.id));
+		for (const auto &i : Limit(playlists, MAX_CONTAINERS))
+			sink->Add(get_tracks(i.id));
 }
 
 void
@@ -409,7 +482,7 @@ TidalDatabase::Walk(std::string_view uri, bool recursive,
 		    SongSink *sink) const
 {
 	if (uri.empty()) {
-		for (const auto i : {ALBUMS, ARTISTS, PLAYLISTS, TRACKS})
+		for (const auto i : {ALBUMS, ARTISTS, MIXES, NEW_RELEASES, PLAYLISTS, TRACKS})
 			EmitDirectory(visit_directory, {}, i);
 
 		if (recursive && sink != nullptr)
@@ -423,26 +496,22 @@ TidalDatabase::Walk(std::string_view uri, bool recursive,
 		WalkAlbums(ALBUMS, catalog.GetFavoriteAlbums(), true,
 			   rest, recursive, visit_directory, sink);
 	} else if (top == ARTISTS) {
-		const auto artists = catalog.GetFavoriteArtists();
-		const auto names = MakeTidalNames(artists);
-
-		if (rest.empty()) {
-			if (recursive && sink != nullptr)
-				throw std::runtime_error{"Too many songs; please choose an artist"};
-
-			for (const auto &i : names)
-				EmitDirectory(visit_directory, ARTISTS, i);
-			return;
-		}
-
-		const auto [name, in_artist] = Split(rest, '/');
-		const auto &artist = FindName(std::span<const TidalArtist>{artists},
-					      std::span<const std::string>{names},
-					      name);
-		WalkArtist(fmt::format("{}/{}"sv, ARTISTS, name), artist,
-			   in_artist, recursive, visit_directory, sink);
+		WalkArtists(ARTISTS, catalog.GetFavoriteArtists(),
+			    rest, recursive, visit_directory, sink);
+	} else if (top == MIXES) {
+		WalkPlaylists(MIXES, catalog.GetMixes(),
+			      [this](auto id){ return catalog.GetMixTracks(id); },
+			      rest, recursive, visit_directory, sink);
+	} else if (top == NEW_RELEASES) {
+		WalkAlbums(NEW_RELEASES, catalog.GetNewReleases(), true,
+			   rest, recursive, visit_directory, sink);
 	} else if (top == PLAYLISTS) {
-		WalkPlaylists(rest, recursive, visit_directory, sink);
+		WalkPlaylists(PLAYLISTS, catalog.GetPlaylists(),
+			      [this](auto id){ return catalog.GetPlaylistTracks(id); },
+			      rest, recursive, visit_directory, sink);
+	} else if (top == TRACK_RADIO && IsTidalId(rest)) {
+		if (sink != nullptr)
+			sink->Add(catalog.GetTrackRadio(rest));
 	} else if (uri == TRACKS) {
 		if (sink != nullptr)
 			sink->Add(catalog.GetFavoriteTracks());

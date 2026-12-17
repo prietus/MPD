@@ -80,9 +80,10 @@ Then use any MPD client, for example ncmpcpp:
 
     ncmpcpp -c contrib/tidal/ncmpcpp.conf
 
-Your favorites are in the directory `Tidal`; searches include the whole
-Tidal catalog.  After adding favorites in the Tidal app, use the
-"update" function of the client to see them immediately.
+Your favorites, mixes and new releases are in the directory `Tidal`;
+searches include the whole Tidal catalog.  After adding favorites in the
+Tidal app, use the "update" function of the client to see them
+immediately.
 
 More details are in the [plugin reference](../../doc/plugins.rst)
 (search for "tidal").

@@ -19,6 +19,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cassert>
 #include <stdexcept>
 
@@ -169,13 +170,26 @@ ParseArtists(std::span<const nlohmann::json> items)
 	});
 }
 
+/**
+ * Shall this item be shown?  Playlists and mixes may contain videos.
+ *
+ * @param wrapper the object which contains the item
+ */
+[[gnu::pure]]
+static bool
+IsVisibleTrack(const nlohmann::json &wrapper, const nlohmann::json &j) noexcept
+{
+	return IsStreamable(j) && GetString(wrapper, "type"sv) != "video"sv;
+}
+
 static std::vector<TidalTrack>
 ParseTracks(std::span<const nlohmann::json> items,
 	    const TidalAlbum *album=nullptr)
 {
 	std::vector<nlohmann::json> streamable;
 	for (const auto &i : items)
-		if (const auto &j = Unwrap(i, "item"sv); IsStreamable(j))
+		if (const auto &j = Unwrap(i, "item"sv);
+		    IsVisibleTrack(i, j))
 			streamable.push_back(j);
 
 	return ParseItems(streamable, [album](const auto &i){
@@ -402,6 +416,101 @@ TidalCatalog::GetArtistTopTracks(std::string_view artist_id)
 {
 	const auto j = Load(fmt::format("/artists/{}/toptracks?limit=50"sv, artist_id));
 	return ParseTracks(GetItems(j));
+}
+
+std::vector<TidalTrack>
+TidalCatalog::GetArtistRadio(std::string_view artist_id)
+{
+	const auto j = Load(fmt::format("/artists/{}/radio?limit=100"sv, artist_id));
+	return ParseTracks(GetItems(j));
+}
+
+std::vector<TidalArtist>
+TidalCatalog::GetSimilarArtists(std::string_view artist_id)
+{
+	const auto j = Load(fmt::format("/artists/{}/similar?limit=50"sv, artist_id));
+	return ParseArtists(GetItems(j));
+}
+
+std::vector<TidalTrack>
+TidalCatalog::GetTrackRadio(std::string_view track_id)
+{
+	const auto j = Load(fmt::format("/tracks/{}/radio?limit=100"sv, track_id));
+	return ParseTracks(GetItems(j));
+}
+
+static constexpr auto FEED_PATH = "/v2/feed/activities?limit=100&locale=en_US&deviceType=BROWSER"sv;
+
+/**
+ * Collect all objects with the given name from the "feed".
+ */
+static std::vector<nlohmann::json>
+GetFeedItems(const nlohmann::json &j, std::string_view name)
+{
+	std::vector<nlohmann::json> items;
+	for (const auto &i : j.at("activities"sv))
+		if (const auto &a = Unwrap(i, "followableActivity"sv);
+		    a.contains(name))
+			items.push_back(a.at(name));
+	return items;
+}
+
+std::vector<TidalPlaylist>
+TidalCatalog::GetMixes()
+{
+	/* the first one is the description of a web page, which
+	   consists of rows of modules; only one kind of module is
+	   interesting */
+	const std::array paths{
+		std::string{"/pages/my_collection_my_mixes?deviceType=BROWSER"},
+		std::string{FEED_PATH},
+	};
+
+	/* if one of them fails, it is null */
+	const auto responses = Load(paths);
+
+	std::vector<nlohmann::json> items;
+	if (const auto &j = responses[0]; !j.is_null())
+		for (const auto &row : j.at("rows"sv))
+			for (const auto &module : row.at("modules"sv))
+				if (GetString(module, "type"sv) == "MIX_LIST"sv)
+					for (const auto &i : GetItems(module.at("pagedList"sv)))
+						/* MPD can't play videos */
+						if (!GetString(i, "mixType"sv).starts_with("VIDEO"sv))
+							items.push_back(i);
+
+	auto result = ParseItems(items, [](const auto &i){
+		return TidalPlaylist{
+			i.at("id"sv).template get<std::string>(),
+			std::string{GetString(i, "title"sv)},
+		};
+	});
+
+	/* "My Most Listened" of each month */
+	if (const auto &j = responses[1]; !j.is_null())
+		for (auto &i : ParseItems(GetFeedItems(j, "historyMix"sv), [](const auto &m){
+			return TidalPlaylist{
+				m.at("id"sv).template get<std::string>(),
+				fmt::format("{} - {}"sv,
+					    GetString(m, "title"sv),
+					    GetString(m, "subTitle"sv)),
+			};
+		}))
+			result.emplace_back(std::move(i));
+
+	return result;
+}
+
+std::vector<TidalTrack>
+TidalCatalog::GetMixTracks(std::string_view mix_id)
+{
+	return ParseTracks(LoadItems(fmt::format("/mixes/{}/items"sv, mix_id)));
+}
+
+std::vector<TidalAlbum>
+TidalCatalog::GetNewReleases()
+{
+	return ParseAlbums(GetFeedItems(Load(std::string{FEED_PATH}), "album"sv));
 }
 
 std::vector<TidalTrack>

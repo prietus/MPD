@@ -27,6 +27,9 @@ public:
 /**
  * An authenticated GET request to the Tidal API.  All methods must be
  * called in the event loop thread.
+ *
+ * Paths beginning with "/v2/" refer to version 2 of the API, all others
+ * to version 1.
  */
 class TidalApiRequest final : Curl::StringResponseHandler {
 	CurlSlist request_headers;
@@ -42,8 +45,7 @@ class TidalApiRequest final : Curl::StringResponseHandler {
 
 public:
 	/**
-	 * @param path the path (and query string) relative to the API
-	 * base URL
+	 * @param path the path (and query string), see above
 	 */
 	TidalApiRequest(TidalClient &client, const TidalSession &session,
 			std::string_view path,

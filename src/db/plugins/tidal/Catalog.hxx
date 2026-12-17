@@ -39,6 +39,9 @@ struct TidalAlbum {
 	bool hires = false;
 };
 
+/**
+ * A playlist or a mix.
+ */
 struct TidalPlaylist {
 	std::string id, title;
 };
@@ -101,7 +104,34 @@ public:
 	std::vector<TidalAlbum> GetArtistSingles(std::string_view artist_id);
 	std::vector<TidalTrack> GetArtistTopTracks(std::string_view artist_id);
 
+	/**
+	 * Returns an automatically generated list of songs by this
+	 * artist and similar ones.
+	 */
+	std::vector<TidalTrack> GetArtistRadio(std::string_view artist_id);
+
+	std::vector<TidalArtist> GetSimilarArtists(std::string_view artist_id);
+
+	/**
+	 * Returns an automatically generated list of songs similar to
+	 * the given one.
+	 */
+	std::vector<TidalTrack> GetTrackRadio(std::string_view track_id);
+
 	std::vector<TidalTrack> GetPlaylistTracks(std::string_view playlist_id);
+
+	/**
+	 * Returns the mixes which Tidal has generated for the user.
+	 */
+	std::vector<TidalPlaylist> GetMixes();
+
+	std::vector<TidalTrack> GetMixTracks(std::string_view mix_id);
+
+	/**
+	 * Returns new albums of the user's favorite artists, newest
+	 * first.
+	 */
+	std::vector<TidalAlbum> GetNewReleases();
 
 	/**
 	 * Returns the tracks of all specified albums.  Albums which
