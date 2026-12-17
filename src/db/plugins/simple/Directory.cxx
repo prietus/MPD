@@ -226,12 +226,15 @@ Directory::Sort() noexcept
 
 void
 Directory::Walk(bool recursive, const SongFilter *filter,
-		bool hide_playlist_targets,
+		bool hide_playlist_targets, bool walk_mounts,
 		const VisitDirectory& visit_directory, const VisitSong& visit_song,
 		const VisitPlaylist& visit_playlist) const
 {
 	if (IsMount()) {
 		assert(IsEmpty());
+
+		if (!walk_mounts)
+			return;
 
 		/* TODO: eliminate this unlock/lock; it is necessary
 		   because the child's SimpleDatabasePlugin::Visit()
@@ -266,7 +269,7 @@ Directory::Walk(bool recursive, const SongFilter *filter,
 
 		if (recursive)
 			child.Walk(recursive, filter,
-				   hide_playlist_targets,
+				   hide_playlist_targets, walk_mounts,
 				   visit_directory, visit_song,
 				   visit_playlist);
 	}

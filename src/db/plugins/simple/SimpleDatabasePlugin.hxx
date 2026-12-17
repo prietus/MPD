@@ -12,6 +12,8 @@
 #include "config.h"
 
 #include <cassert>
+#include <string>
+#include <vector>
 
 struct ConfigBlock;
 struct Directory;
@@ -54,8 +56,19 @@ class SimpleDatabase : public Database {
 
 	const bool hide_playlist_targets;
 
+	/**
+	 * If not empty, then Open() mounts the "tidal" database in a
+	 * directory with this name.
+	 */
+	const std::string tidal_directory;
+
+	/**
+	 * This is only set if #tidal_directory is not empty.
+	 */
+	DatabaseListener *const listener = nullptr;
+
 public:
-	SimpleDatabase(const ConfigBlock &block);
+	SimpleDatabase(const ConfigBlock &block, DatabaseListener &_listener);
 	SimpleDatabase(AllocatedPath &&_path, bool _compress,
 		       bool _hide_playlist_targets) noexcept;
 
@@ -102,6 +115,13 @@ public:
 	[[gnu::nonnull]]
 	bool Unmount(const char *uri) noexcept;
 
+	/**
+	 * Call Database::Update() on all mounted databases which are
+	 * not #SimpleDatabase instances (those are updated by
+	 * #UpdateService).
+	 */
+	void UpdateForeignMounts(bool discard);
+
 	/* virtual methods from class Database */
 	void Open() override;
 	void Close() noexcept override;
@@ -132,6 +152,16 @@ private:
 	 * Throws #std::runtime_error on error.
 	 */
 	void Load();
+
+	/**
+	 * Throws on error.
+	 */
+	void MountTidal();
+
+	/**
+	 * Returns all mounted databases (only at the top level).
+	 */
+	std::vector<Database *> LockGetMounts() const noexcept;
 
 	DatabasePtr LockUmountSteal(const char *uri) noexcept;
 };

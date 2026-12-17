@@ -177,8 +177,15 @@ UpdateService::Enqueue(std::string_view path, bool discard)
 		   database */
 
 		db2 = dynamic_cast<SimpleDatabase *>(lr.directory->mounted_database.get());
-		if (db2 == nullptr)
-			throw std::runtime_error("Cannot update this type of database");
+		if (db2 == nullptr) {
+			/* not a SimpleDatabase: it has its own way to
+			   update itself */
+			const std::string rest{lr.rest};
+			const unsigned id = lr.directory->mounted_database->Update(rest.c_str(), discard);
+			if (id == 0)
+				throw std::runtime_error("Cannot update this type of database");
+			return id;
+		}
 
 		if (lr.rest.data() == nullptr) {
 			storage2 = storage.GetMount(path);
@@ -192,6 +199,9 @@ UpdateService::Enqueue(std::string_view path, bool discard)
 
 		db2 = &db;
 		storage2 = storage.GetMount("");
+
+		if (path.empty())
+			db.UpdateForeignMounts(discard);
 	}
 
 	if (storage2 == nullptr)

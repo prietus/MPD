@@ -5,7 +5,6 @@
 #include "input/plugins/TidalMp4.hxx"
 #include "input/plugins/TidalSession.hxx"
 #include "input/plugins/TidalTrack.hxx"
-#include "tag/Settings.hxx"
 #include "tag/Tag.hxx"
 
 #include <gtest/gtest.h>
@@ -104,15 +103,11 @@ TEST(Tidal, Track)
 	EXPECT_STREQ(tag.GetValue(TAG_TRACK), "3");
 	EXPECT_STREQ(tag.GetValue(TAG_DISC), "1");
 
-	/* the "comment" tag is disabled by default */
-	EXPECT_FALSE(tag.HasType(TAG_COMMENT));
-
-	global_tag_mask |= TAG_COMMENT;
+	EXPECT_STREQ(tag.GetValue(TAG_COMMENT), "TIDAL");
 	EXPECT_STREQ(ParseTidalTrack(R"({"title":"T"})"sv).GetValue(TAG_COMMENT), "TIDAL");
 	EXPECT_STREQ(ParseTidalTrack(R"({"title":"T","mediaMetadata":{"tags":["LOSSLESS"]}})"sv).GetValue(TAG_COMMENT), "TIDAL");
 	EXPECT_STREQ(ParseTidalTrack(R"({"title":"T","mediaMetadata":{"tags":[null,"HIRES_LOSSLESS"]}})"sv).GetValue(TAG_COMMENT), "TIDAL HI-RES");
 	EXPECT_STREQ(ParseTidalTrack(R"({"title":"T","mediaMetadata":{"tags":7}})"sv).GetValue(TAG_COMMENT), "TIDAL");
-	global_tag_mask &= ~TagMask{TAG_COMMENT};
 
 	EXPECT_STREQ(ParseTidalTrack(R"({"title":"T","version":"Live"})"sv).GetValue(TAG_TITLE), "T (Live)");
 	EXPECT_STREQ(ParseTidalTrack(R"J({"title":"T (Live)","version":"Live"})J"sv).GetValue(TAG_TITLE), "T (Live)");

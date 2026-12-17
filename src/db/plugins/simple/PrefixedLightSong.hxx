@@ -6,6 +6,7 @@
 
 #include "song/LightSong.hxx"
 #include "fs/Traits.hxx"
+#include "uri/Extract.hxx"
 
 #include <string>
 
@@ -16,9 +17,15 @@ public:
 	template<typename B>
 	PrefixedLightSong(const LightSong &song, B &&base)
 		:LightSong(song),
-		 buffer(PathTraitsUTF8::Build(std::forward<B>(base),
-					      GetURI()))
+		 buffer(GetURI())
 	{
+		/* some databases (e.g. "tidal") have songs with
+		   absolute URIs which do not depend on the mount
+		   point */
+		if (!UriHasScheme(buffer))
+			buffer = PathTraitsUTF8::Build(std::forward<B>(base),
+						       buffer);
+
 		uri = buffer.c_str();
 		directory = nullptr;
 	}

@@ -95,8 +95,10 @@ ParseTidalTrack(const nlohmann::json &j,
 	AddNumber(b, TAG_DISC, j, "volumeNumber"sv);
 
 	/* allows clients to display where this song comes from; this
-	   tag is disabled by default (see "metadata_to_use") */
-	b.AddItem(TAG_COMMENT, IsHiRes(j) ? "TIDAL HI-RES"sv : "TIDAL"sv);
+	   works even if this tag is disabled (which is the default,
+	   see "metadata_to_use"), so the user doesn't need to enable
+	   comments for all other songs */
+	b.AddItemUnchecked(TAG_COMMENT, IsHiRes(j) ? "TIDAL HI-RES"sv : "TIDAL"sv);
 
 	return b.Commit();
 }

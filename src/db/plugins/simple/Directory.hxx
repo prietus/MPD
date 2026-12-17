@@ -285,9 +285,11 @@ public:
 
 	/**
 	 * Caller must lock #db_mutex.
+	 *
+	 * @param walk_mounts descend into mounted databases?
 	 */
 	void Walk(bool recursive, const SongFilter *match,
-		  bool hide_playlist_targets,
+		  bool hide_playlist_targets, bool walk_mounts,
 		  const VisitDirectory& visit_directory, const VisitSong& visit_song,
 		  const VisitPlaylist& visit_playlist) const;
 

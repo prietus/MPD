@@ -6,6 +6,7 @@
 #include "PrefixedLightSong.hxx"
 #include "Mount.hxx"
 #include "db/DatabasePlugin.hxx"
+#include "db/plugins/tidal/TidalDatabasePlugin.hxx"
 #include "db/Selection.hxx"
 #include "db/Helpers.hxx"
 #include "db/Stats.hxx"
@@ -22,6 +23,8 @@
 #include "io/BufferedOutputStream.hxx"
 #include "io/FileOutputStream.hxx"
 #include "fs/FileInfo.hxx"
+#include "fs/Traits.hxx"
+#include "input/Features.h" // for ENABLE_TIDAL
 #include "config/Block.hxx"
 #include "fs/FileSystem.hxx"
 #include "lib/fmt/SystemError.hxx"
@@ -39,15 +42,22 @@
 
 static constexpr Domain simple_db_domain("simple_db");
 
-inline SimpleDatabase::SimpleDatabase(const ConfigBlock &block)
+inline SimpleDatabase::SimpleDatabase(const ConfigBlock &block,
+				      DatabaseListener &_listener)
 	:Database(simple_db_plugin),
 	 path(block.GetPath("path")),
 	 cache_path(block.GetPath("cache_directory")),
 #ifdef ENABLE_ZLIB
 	 compress(block.GetBlockValue("compress", true)),
 #endif
-	 hide_playlist_targets(block.GetBlockValue("hide_playlist_targets", true))
+	 hide_playlist_targets(block.GetBlockValue("hide_playlist_targets", true)),
+	 tidal_directory(block.GetBlockValue("tidal_directory", "")),
+	 listener(&_listener)
 {
+	if (!tidal_directory.empty() &&
+	    !PathTraitsUTF8::IsValidFilename(tidal_directory))
+		throw std::runtime_error("Bad \"tidal_directory\" setting");
+
 	if (path.IsNull())
 		throw std::runtime_error("No \"path\" parameter specified");
 
@@ -74,10 +84,10 @@ SimpleDatabase::SimpleDatabase(AllocatedPath &&_path,
 
 DatabasePtr
 SimpleDatabase::Create(EventLoop &, EventLoop &,
-		       [[maybe_unused]] DatabaseListener &listener,
+		       DatabaseListener &listener,
 		       const ConfigBlock &block)
 {
-	return std::make_unique<SimpleDatabase>(block);
+	return std::make_unique<SimpleDatabase>(block, listener);
 }
 
 void
@@ -169,6 +179,47 @@ SimpleDatabase::Open()
 
 		root = Directory::NewRoot();
 	}
+
+	if (!tidal_directory.empty()) {
+		try {
+			MountTidal();
+		} catch (...) {
+			delete root;
+			throw;
+		}
+	}
+}
+
+void
+SimpleDatabase::MountTidal()
+{
+#ifdef ENABLE_TIDAL
+	auto db = CreateMountedTidalDatabase(*listener);
+	db->Open();
+	Mount(tidal_directory.c_str(), std::move(db));
+#else
+	throw std::runtime_error("Tidal support is disabled");
+#endif
+}
+
+std::vector<Database *>
+SimpleDatabase::LockGetMounts() const noexcept
+{
+	const ScopeDatabaseLock protect;
+
+	std::vector<Database *> result;
+	for (const auto &child : root->children)
+		if (child.IsMount())
+			result.push_back(child.mounted_database.get());
+	return result;
+}
+
+void
+SimpleDatabase::UpdateForeignMounts(bool discard)
+{
+	for (auto *db : LockGetMounts())
+		if (dynamic_cast<SimpleDatabase *>(db) == nullptr)
+			db->Update("", discard);
 }
 
 void
@@ -291,7 +342,7 @@ SimpleDatabase::Visit(const DatabaseSelection &selection,
 			visit_directory(r.directory->Export());
 
 		r.directory->Walk(selection.recursive, selection.filter,
-				  hide_playlist_targets,
+				  hide_playlist_targets, true,
 				  visit_directory, visit_song,
 				  visit_playlist);
 		helper.Commit();
@@ -316,11 +367,42 @@ SimpleDatabase::Visit(const DatabaseSelection &selection,
 			    "No such directory");
 }
 
+static void
+Merge(RecursiveMap<std::string> &dest,
+      RecursiveMap<std::string> &&src) noexcept
+{
+	for (auto &[key, value] : src)
+		Merge(dest[key], std::move(value));
+}
+
 RecursiveMap<std::string>
 SimpleDatabase::CollectUniqueTags(const DatabaseSelection &selection,
 				  std::span<const TagType> tag_types) const
 {
-	return ::CollectUniqueTags(*this, selection, tag_types);
+	if (tidal_directory.empty() ||
+	    !selection.uri.empty() || !selection.recursive)
+		return ::CollectUniqueTags(*this, selection, tag_types);
+
+	/* let each mounted database use its own implementation, which
+	   may be a lot faster than visiting all songs */
+
+	RecursiveMap<std::string> result;
+
+	{
+		const ScopeDatabaseLock protect;
+		root->Walk(true, selection.filter,
+			   hide_playlist_targets, false,
+			   {},
+			   [&result, tag_types](const LightSong &song){
+				   ::CollectUniqueTags(result, song.tag,
+						       tag_types);
+			   }, {});
+	}
+
+	for (const auto *db : LockGetMounts())
+		Merge(result, db->CollectUniqueTags(selection, tag_types));
+
+	return result;
 }
 
 DatabaseStats
@@ -446,6 +528,11 @@ SimpleDatabase::LockUmountSteal(const char *uri) noexcept
 
 	auto r = root->LookupDirectory(uri);
 	if (r.rest.data() != nullptr || !r.directory->IsMount())
+		return nullptr;
+
+	if (dynamic_cast<const SimpleDatabase *>(r.directory->mounted_database.get()) == nullptr)
+		/* not mounted by Mount(local_uri, storage_uri), but
+		   by the configuration */
 		return nullptr;
 
 	auto db = std::move(r.directory->mounted_database);

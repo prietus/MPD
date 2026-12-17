@@ -19,7 +19,6 @@
 #include "song/StringFilter.hxx"
 #include "song/TagSongFilter.hxx"
 #include "tag/Builder.hxx"
-#include "tag/VisitFallback.hxx"
 #include "util/Domain.hxx"
 #include "util/RecursiveMap.hxx"
 #include "util/StringSplit.hxx"
@@ -128,14 +127,21 @@ class TidalDatabase final : public Database {
 
 	unsigned update_id = 0;
 
+	/**
+	 * Is this instance mounted inside another database?  See
+	 * CreateMountedTidalDatabase().
+	 */
+	const bool mounted;
+
 public:
-	explicit TidalDatabase(DatabaseListener &_listener) noexcept
-		:Database(tidal_db_plugin), listener(_listener) {}
+	TidalDatabase(DatabaseListener &_listener, bool _mounted) noexcept
+		:Database(tidal_db_plugin), listener(_listener),
+		 mounted(_mounted) {}
 
 	static DatabasePtr Create(EventLoop &, EventLoop &,
 				  DatabaseListener &listener,
 				  const ConfigBlock &) {
-		return std::make_unique<TidalDatabase>(listener);
+		return std::make_unique<TidalDatabase>(listener, false);
 	}
 
 	/* virtual methods from class Database */
@@ -172,6 +178,13 @@ public:
 	}
 
 private:
+	void DoVisit(const DatabaseSelection &selection,
+		     const VisitDirectory &visit_directory,
+		     const VisitSong &visit_song) const;
+
+	RecursiveMap<std::string> DoCollectUniqueTags(const DatabaseSelection &selection,
+						      std::span<const TagType> tag_types) const;
+
 	/**
 	 * Visit one directory.
 	 */
@@ -549,6 +562,46 @@ TidalDatabase::Visit(const DatabaseSelection &selection,
 	helper_selection.filter = nullptr;
 	DatabaseVisitorHelper helper{std::move(helper_selection), visit_song};
 
+	if (!mounted || !selection.uri.empty() || !selection.recursive) {
+		DoVisit(selection, visit_directory, visit_song);
+		helper.Commit();
+		return;
+	}
+
+	/* errors from Tidal must not prevent the caller from visiting
+	   the other database, but errors thrown by the visitor must
+	   be passed on */
+	bool visitor_error = false;
+	const auto wrap = [&visitor_error](const auto &f){
+		return [&visitor_error, &f](const auto &i){
+			try {
+				f(i);
+			} catch (...) {
+				visitor_error = true;
+				throw;
+			}
+		};
+	};
+
+	try {
+		DoVisit(selection,
+			visit_directory ? VisitDirectory{wrap(visit_directory)} : VisitDirectory{},
+			visit_song ? VisitSong{wrap(visit_song)} : VisitSong{});
+	} catch (...) {
+		if (visitor_error)
+			throw;
+
+		LogError(std::current_exception(), "Tidal is not available");
+	}
+
+	helper.Commit();
+}
+
+void
+TidalDatabase::DoVisit(const DatabaseSelection &selection,
+		       const VisitDirectory &visit_directory,
+		       const VisitSong &visit_song) const
+{
 	SongSink sink{selection.filter, visit_song};
 
 	if (selection.uri.empty() && selection.recursive &&
@@ -558,8 +611,6 @@ TidalDatabase::Visit(const DatabaseSelection &selection,
 	} else
 		Walk(selection.uri, selection.recursive, visit_directory,
 		     visit_song ? &sink : nullptr);
-
-	helper.Commit();
 }
 
 static constexpr bool
@@ -590,18 +641,6 @@ IsAlbumFilter(const SongFilter &filter) noexcept
 	});
 }
 
-static void
-AddUniqueTags(RecursiveMap<std::string> &result, const Tag &tag,
-	      std::span<const TagType> tag_types) noexcept
-{
-	if (tag_types.empty())
-		return;
-
-	VisitTagWithFallbackOrEmpty(tag, tag_types.front(), [&](const char *value){
-		AddUniqueTags(result[value], tag, tag_types.subspan(1));
-	});
-}
-
 static Tag
 MakeAlbumTag(const TidalAlbum &album) noexcept
 {
@@ -617,6 +656,21 @@ MakeAlbumTag(const TidalAlbum &album) noexcept
 RecursiveMap<std::string>
 TidalDatabase::CollectUniqueTags(const DatabaseSelection &selection,
 				 std::span<const TagType> tag_types) const
+{
+	if (!mounted)
+		return DoCollectUniqueTags(selection, tag_types);
+
+	try {
+		return DoCollectUniqueTags(selection, tag_types);
+	} catch (...) {
+		LogError(std::current_exception(), "Tidal is not available");
+		return {};
+	}
+}
+
+RecursiveMap<std::string>
+TidalDatabase::DoCollectUniqueTags(const DatabaseSelection &selection,
+				   std::span<const TagType> tag_types) const
 {
 	const auto *const filter = selection.filter;
 	const bool filtered = filter != nullptr && !filter->IsEmpty();
@@ -646,14 +700,14 @@ TidalDatabase::CollectUniqueTags(const DatabaseSelection &selection,
 			for (const auto &i : catalog.GetFavoriteArtists()) {
 				TagBuilder b;
 				b.AddItem(TAG_ARTIST, i.name);
-				AddUniqueTags(result, b.Commit(), tag_types);
+				::CollectUniqueTags(result, b.Commit(), tag_types);
 			}
 	}
 
 	for (const auto &i : albums) {
 		const auto tag = MakeAlbumTag(i);
 		if (MatchTidalSong(filter, LightSong{"", tag}))
-			AddUniqueTags(result, tag, tag_types);
+			::CollectUniqueTags(result, tag, tag_types);
 	}
 
 	return result;
@@ -664,3 +718,9 @@ const DatabasePlugin tidal_db_plugin = {
 	DatabasePlugin::FLAG_MAIN_THREAD_ONLY,
 	TidalDatabase::Create,
 };
+
+DatabasePtr
+CreateMountedTidalDatabase(DatabaseListener &listener)
+{
+	return std::make_unique<TidalDatabase>(listener, true);
+}

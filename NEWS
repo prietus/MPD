@@ -3,6 +3,7 @@ ver 0.26 (not yet released)
   - tidal: new plugin to play Tidal streams (using OAuth)
 * database
   - tidal: new plugin to browse and search Tidal
+  - simple: add setting "tidal_directory" to combine local music with Tidal
 * decoder
   - adplug: support seeking
   - ffmpeg: support DSD output

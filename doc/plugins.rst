@@ -30,6 +30,11 @@ The default plugin. Stores a copy of the database in memory. A file is used for 
        option is enabled by default and avoids duplicate songs; one
        copy for the original file, and another copy in the virtual
        directory of a CUE file referring to it.
+   * - **tidal_directory NAME**
+     - Show the :ref:`tidal database <tidal_database>` as a top-level
+       directory with this name.  Searches and lists of artists and
+       albums include both local songs and those from Tidal.  If
+       Tidal is not available, only local songs are shown.
 
 proxy
 -----
@@ -90,8 +95,9 @@ Tidal. It uses the session of the :ref:`tidal input plugin
         plugin "tidal"
     }
 
-This plugin has no settings. It cannot be combined with a local music
-directory, because :program:`MPD` supports only one database.
+This plugin has no settings. To combine it with a local music
+directory, use the ``simple`` plugin with the setting
+``tidal_directory`` instead.
 
 - The directories contain the favorite albums, artists and tracks of
   the user and their playlists. Each artist directory contains all of
@@ -105,9 +111,9 @@ directory, because :program:`MPD` supports only one database.
   artist, all albums are shown.
 
 The tag ``comment`` of all songs is ``TIDAL`` or ``TIDAL HI-RES`` (if
-Tidal offers the song with more than CD quality).  Clients can use it
-to distinguish them from other songs, but this tag must be enabled
-with :code:`metadata_to_use "+comment"`.
+Tidal offers the song with more than CD quality), even if this tag is
+disabled in :ref:`metadata_to_use <metadata_to_use>`.  Clients can use
+it to distinguish them from other songs.
 
 Nothing is stored on disk, but responses are cached in memory: those
 which depend on the user's account and search results for 10 minutes,

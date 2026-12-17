@@ -11,7 +11,16 @@
 enum TagType : uint8_t;
 class Database;
 struct DatabaseSelection;
+struct Tag;
 template<typename Key> class RecursiveMap;
+
+/**
+ * Add the values of one #Tag to the map.
+ */
+void
+CollectUniqueTags(RecursiveMap<std::string> &result,
+		  const Tag &tag,
+		  std::span<const TagType> tag_types) noexcept;
 
 /**
  * Walk the database and collect unique tag values.
