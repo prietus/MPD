@@ -13,6 +13,7 @@
 #include "db/Selection.hxx"
 #include "db/Stats.hxx"
 #include "db/UniqueTags.hxx"
+#include "event/PendingOperation.hxx"
 #include "db/VHelper.hxx"
 #include "song/Filter.hxx"
 #include "song/LightSong.hxx"
@@ -134,14 +135,17 @@ class TidalDatabase final : public Database {
 	const bool mounted;
 
 public:
-	TidalDatabase(DatabaseListener &_listener, bool _mounted) noexcept
+	TidalDatabase(EventLoop &event_loop, DatabaseListener &_listener,
+		      bool _mounted) noexcept
 		:Database(tidal_db_plugin), listener(_listener),
+		 catalog(event_loop),
 		 mounted(_mounted) {}
 
-	static DatabasePtr Create(EventLoop &, EventLoop &,
+	static DatabasePtr Create(EventLoop &main_event_loop, EventLoop &,
 				  DatabaseListener &listener,
 				  const ConfigBlock &) {
-		return std::make_unique<TidalDatabase>(listener, false);
+		return std::make_unique<TidalDatabase>(main_event_loop,
+						       listener, false);
 	}
 
 	/* virtual methods from class Database */
@@ -176,6 +180,13 @@ public:
 	std::chrono::system_clock::time_point GetUpdateStamp() const noexcept override {
 		return std::chrono::system_clock::time_point::min();
 	}
+
+	/**
+	 * If #OperationPending is allowed, throw it if DoVisit() needs
+	 * data which is not yet available.
+	 */
+	void Prefetch(const DatabaseSelection &selection,
+		      bool want_songs) const;
 
 private:
 	void DoVisit(const DatabaseSelection &selection,
@@ -551,11 +562,37 @@ TidalDatabase::Search(const SongFilter &filter, SongSink &sink) const
 }
 
 void
+TidalDatabase::Prefetch(const DatabaseSelection &selection,
+			bool want_songs) const
+{
+	if (!ScopeAllowPending::IsAllowed())
+		return;
+
+	try {
+		DoVisit(selection, {},
+			want_songs
+			? VisitSong{[](const LightSong &){}}
+			: VisitSong{});
+	} catch (const OperationPending &) {
+		throw;
+	} catch (...) {
+		/* ignore errors for now; they are cached and will be
+		   thrown again by the "real" DoVisit() call */
+	}
+}
+
+void
 TidalDatabase::Visit(const DatabaseSelection &selection,
 		     VisitDirectory visit_directory,
 		     VisitSong visit_song,
 		     VisitPlaylist) const
 {
+	Prefetch(selection, !!visit_song);
+
+	/* once the visitor has been called, this method must not be
+	   interrupted */
+	const ScopeAllowPending no_pending{false};
+
 	/* the helper emulates "sort" and "window" */
 	DatabaseSelection helper_selection{selection};
 	helper_selection.uri.clear();
@@ -662,6 +699,8 @@ TidalDatabase::CollectUniqueTags(const DatabaseSelection &selection,
 
 	try {
 		return DoCollectUniqueTags(selection, tag_types);
+	} catch (const OperationPending &) {
+		throw;
 	} catch (...) {
 		LogError(std::current_exception(), "Tidal is not available");
 		return {};
@@ -720,7 +759,13 @@ const DatabasePlugin tidal_db_plugin = {
 };
 
 DatabasePtr
-CreateMountedTidalDatabase(DatabaseListener &listener)
+CreateMountedTidalDatabase(EventLoop &event_loop, DatabaseListener &listener)
 {
-	return std::make_unique<TidalDatabase>(listener, true);
+	return std::make_unique<TidalDatabase>(event_loop, listener, true);
+}
+
+void
+PrefetchTidalDatabase(const Database &db, const DatabaseSelection &selection)
+{
+	static_cast<const TidalDatabase &>(db).Prefetch(selection, true);
 }

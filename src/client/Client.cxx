@@ -14,6 +14,12 @@ Client::~Client() noexcept
 	if (FullyBufferedSocket::IsDefined())
 		FullyBufferedSocket::Close();
 
+	CancelBackgroundCommand();
+}
+
+void
+Client::CancelBackgroundCommand() noexcept
+{
 	if (background_command) {
 		background_command->Cancel();
 		background_command.reset();
@@ -41,13 +47,38 @@ Client::TakeFinishedBackgroundCommand() noexcept
 }
 
 void
-Client::OnBackgroundCommandFinished() noexcept
+Client::OnBackgroundCommandFinished(CommandResult result) noexcept
 {
 	assert(!background_command);
+	assert(result == CommandResult::OK || result == CommandResult::ERROR);
 
 	if (IsExpired())
 		/* sending the response has failed */
 		return;
+
+	if (result != CommandResult::OK) {
+		suspended_list.reset();
+	} else if (suspended_list) {
+		auto progress = std::move(*suspended_list);
+		suspended_list.reset();
+
+		if (progress.list_ok)
+			Write("list_OK\n");
+
+		result = ProcessCommandList(std::move(progress));
+	}
+
+	if (result == CommandResult::BACKGROUND)
+		return;
+
+	if (!HandleCommandResult(result))
+		return;
+
+	if (IsExpired())
+		return;
+
+	if (result == CommandResult::OK)
+		WriteOK();
 
 	timeout_event.Schedule(client_timeout);
 

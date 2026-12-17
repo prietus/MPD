@@ -12,10 +12,7 @@ Client::SetExpired() noexcept
 	if (IsExpired())
 		return;
 
-	if (background_command) {
-		background_command->Cancel();
-		background_command.reset();
-	}
+	CancelBackgroundCommand();
 
 	FullyBufferedSocket::Close();
 	timeout_event.Schedule(Event::Duration::zero());

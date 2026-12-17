@@ -512,6 +512,11 @@ MainConfigured(const CommandLineOptions &options,
 
 	/* cleanup */
 
+	/* these may use input plugins, which will be deinitialized
+	   before the clients are destroyed */
+	for (auto &client : *instance.client_list)
+		client.CancelBackgroundCommand();
+
 	if (instance.state_file)
 		instance.state_file->Write();
 

@@ -63,12 +63,14 @@ class SimpleDatabase : public Database {
 	const std::string tidal_directory;
 
 	/**
-	 * This is only set if #tidal_directory is not empty.
+	 * These are not set for mounted instances.
 	 */
+	EventLoop *const main_event_loop = nullptr;
 	DatabaseListener *const listener = nullptr;
 
 public:
-	SimpleDatabase(const ConfigBlock &block, DatabaseListener &_listener);
+	SimpleDatabase(EventLoop &_main_event_loop, const ConfigBlock &block,
+		       DatabaseListener &_listener);
 	SimpleDatabase(AllocatedPath &&_path, bool _compress,
 		       bool _hide_playlist_targets) noexcept;
 
@@ -162,6 +164,14 @@ private:
 	 * Returns all mounted databases (only at the top level).
 	 */
 	std::vector<Database *> LockGetMounts() const noexcept;
+
+	/**
+	 * Throw #OperationPending if a recursive visit of the root
+	 * directory needs data from the mounted "tidal" database which
+	 * is not yet available.
+	 */
+	void PrefetchTidal(const DatabaseSelection &selection,
+			   bool want_songs) const;
 
 	DatabasePtr LockUmountSteal(const char *uri) noexcept;
 };

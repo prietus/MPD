@@ -6,6 +6,9 @@
 #include "db/Ptr.hxx"
 
 struct DatabasePlugin;
+struct DatabaseSelection;
+class Database;
+class EventLoop;
 class DatabaseListener;
 
 extern const DatabasePlugin tidal_db_plugin;
@@ -15,6 +18,18 @@ extern const DatabasePlugin tidal_db_plugin;
  * If Tidal is not available, then operations on the whole database
  * (e.g. searches) log the error instead of failing, to allow the
  * other database to be used.
+ *
+ * @param event_loop the main #EventLoop
  */
 DatabasePtr
-CreateMountedTidalDatabase(DatabaseListener &listener);
+CreateMountedTidalDatabase(EventLoop &event_loop, DatabaseListener &listener);
+
+/**
+ * Throw #OperationPending if visiting the selected songs needs data
+ * which is not yet available (and if #ScopeAllowPending allows it).
+ * This does not throw anything else.
+ *
+ * @param db a database created by CreateMountedTidalDatabase()
+ */
+void
+PrefetchTidalDatabase(const Database &db, const DatabaseSelection &selection);

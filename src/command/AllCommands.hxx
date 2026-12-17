@@ -11,7 +11,12 @@ class Client;
 void
 command_init() noexcept;
 
+/**
+ * @param num this command's index in the command list
+ * @param in_command_list is this command inside a command list?
+ */
 CommandResult
-command_process(Client &client, unsigned num, char *line) noexcept;
+command_process(Client &client, unsigned num, char *line,
+		bool in_command_list) noexcept;
 
 #endif

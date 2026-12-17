@@ -27,8 +27,10 @@ endif
 tidal_db_deps = []
 if enable_tidal
   db_plugins_sources += [
+    'tidal/Cache.cxx',
     'tidal/Catalog.cxx',
     'tidal/Names.cxx',
+    'tidal/PendingFetch.cxx',
     'tidal/Query.cxx',
     'tidal/TidalDatabasePlugin.cxx',
   ]

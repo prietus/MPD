@@ -5,6 +5,7 @@
 #include "AllCommands.hxx"
 #include "CommandError.hxx"
 #include "Request.hxx"
+#include "SuspendedCommand.hxx"
 #include "QueueCommands.hxx"
 #include "TagCommands.hxx"
 #include "PlayerCommands.hxx"
@@ -379,7 +380,8 @@ command_checked_lookup(Response &r, unsigned permission,
 }
 
 CommandResult
-command_process(Client &client, unsigned num, char *line) noexcept
+command_process(Client &client, unsigned num, char *line,
+		bool in_command_list) noexcept
 {
 	Response r(client, num);
 
@@ -432,6 +434,11 @@ command_process(Client &client, unsigned num, char *line) noexcept
 					       cmd_name, args);
 		if (cmd == nullptr)
 			return CommandResult::ERROR;
+
+		if (IsSuspendableCommand(cmd->cmd, in_command_list))
+			return SuspendedCommand::Invoke(client, cmd->cmd,
+							cmd->handler,
+							args, r, num);
 
 		return cmd->handler(client, args, r);
 	} catch (...) {

@@ -9,27 +9,35 @@
 #include "util/StringAPI.hxx"
 #include "util/CharUtil.hxx"
 
+#include <cassert>
+
 #define CLIENT_LIST_MODE_BEGIN "command_list_begin"
 #define CLIENT_LIST_OK_MODE_BEGIN "command_list_ok_begin"
 #define CLIENT_LIST_MODE_END "command_list_end"
 
-inline CommandResult
-Client::ProcessCommandList(bool list_ok,
-			   std::list<std::string> &&list) noexcept
+CommandResult
+Client::ProcessCommandList(CommandListProgress &&progress) noexcept
 {
-	unsigned n = 0;
+	assert(!suspended_list);
 
-	for (auto &&i : list) {
-		char *cmd = &*i.begin();
+	while (!progress.list.empty()) {
+		std::string line = std::move(progress.list.front());
+		progress.list.pop_front();
+		char *cmd = line.data();
 
 		FmtDebug(client_domain, "process command {:?}", cmd);
-		auto ret = command_process(*this, n++, cmd);
+		auto ret = command_process(*this, progress.next++, cmd, true);
 		FmtDebug(client_domain, "command returned {}", unsigned(ret));
 		if (IsExpired())
 			return CommandResult::CLOSE;
-		else if (ret != CommandResult::OK)
+
+		if (ret == CommandResult::BACKGROUND)
+			suspended_list.emplace(std::move(progress));
+
+		if (ret != CommandResult::OK)
 			return ret;
-		else if (list_ok)
+
+		if (progress.list_ok)
 			Write("list_OK\n");
 	}
 
@@ -96,8 +104,10 @@ Client::ProcessLine(char *line) noexcept
 			auto list = cmd_list.Commit();
 			cmd_list.Reset();
 
-			auto ret = ProcessCommandList(ok_mode,
-						      std::move(list));
+			auto ret = ProcessCommandList({
+				.list = std::move(list),
+				.list_ok = ok_mode,
+			});
 			FmtDebug(client_domain,
 				 "[{}] process command "
 				 "list returned {}", name, unsigned(ret));
@@ -128,7 +138,7 @@ Client::ProcessLine(char *line) noexcept
 			FmtDebug(client_domain,
 				 "[{}] process command {:?}",
 				 name, line);
-			auto ret = command_process(*this, 0, line);
+			auto ret = command_process(*this, 0, line, false);
 			FmtDebug(client_domain,
 				 "[{}] command returned {}",
 				 name, unsigned(ret));

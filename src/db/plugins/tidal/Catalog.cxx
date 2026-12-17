@@ -2,6 +2,10 @@
 // Copyright The Music Player Daemon Project
 
 #include "Catalog.hxx"
+#include "Cache.hxx"
+#include "Limits.hxx"
+#include "PendingFetch.hxx"
+#include "event/PendingOperation.hxx"
 #include "input/plugins/TidalClient.hxx"
 #include "input/plugins/TidalFetch.hxx"
 #include "input/plugins/TidalInputPlugin.hxx"
@@ -33,15 +37,6 @@ static constexpr std::size_t PLAYLISTS_PAGE_SIZE = 50;
 static constexpr std::size_t MAX_ARTIST_ALBUMS = 500;
 
 static constexpr std::size_t MAX_CACHE_SIZE = 64_MiB;
-
-static constexpr std::chrono::seconds TIMEOUT{20};
-
-/**
- * The user's collection and search results may change any time, but
- * albums do not.
- */
-static constexpr std::chrono::minutes SHORT_EXPIRY{10};
-static constexpr std::chrono::hours LONG_EXPIRY{24};
 
 static TidalClient &
 GetClient()
@@ -226,67 +221,85 @@ GetItems(const nlohmann::json &j)
 	return j.at("items"sv).get_ref<const nlohmann::json::array_t &>();
 }
 
+TidalCatalog::TidalCatalog(EventLoop &_event_loop) noexcept
+	:event_loop(_event_loop),
+	 cache(std::make_shared<TidalResponseCache>(MAX_CACHE_SIZE))
+{
+}
+
+TidalCatalog::~TidalCatalog() noexcept = default;
+
+void
+TidalCatalog::Clear() noexcept
+{
+	cache->Clear();
+}
+
 std::vector<nlohmann::json>
 TidalCatalog::Load(std::span<const std::string> paths)
 {
 	const auto now = std::chrono::steady_clock::now();
 
-	std::vector<nlohmann::json> result(paths.size());
 	std::vector<std::string> missing;
-	std::vector<std::size_t> missing_index;
+	for (const auto &i : paths)
+		if (cache->Find(i, now) == nullptr)
+			missing.push_back(i);
 
-	for (std::size_t i = 0; i < paths.size(); ++i) {
-		if (const auto c = cache.find(paths[i]);
-		    c != cache.end() && now < c->second.expires)
-			result[i] = nlohmann::json::parse(c->second.json);
-		else {
-			missing.push_back(paths[i]);
-			missing_index.push_back(i);
-		}
-	}
+	if (!missing.empty() && ScopeAllowPending::IsAllowed())
+		throw OperationPending{
+			std::make_shared<TidalPendingFetch>(event_loop, GetClient(),
+							    cache, std::move(missing)),
+		};
 
-	if (missing.empty())
-		return result;
+	std::vector<TidalFetchResult> responses;
+	if (!missing.empty())
+		responses = TidalFetch(GetClient(), missing, TIDAL_FETCH_TIMEOUT);
 
-	auto responses = TidalFetch(GetClient(), missing, TIMEOUT);
-
+	std::vector<nlohmann::json> result(paths.size());
 	std::exception_ptr error;
 	std::size_t n_errors = 0;
 
-	for (std::size_t i = 0; i < missing.size(); ++i) {
-		auto &response = responses[i];
+	for (std::size_t i = 0, m = 0; i < paths.size(); ++i) {
+		const bool is_missing = m < missing.size() &&
+			paths[i] == missing[m];
 
 		try {
-			if (response.error)
-				std::rethrow_exception(response.error);
+			if (is_missing) {
+				const auto &response = responses[m];
+				if (response.error)
+					std::rethrow_exception(response.error);
 
-			result[missing_index[i]] = ParseResponse(response.json);
+				result[i] = ParseResponse(response.json);
+			} else {
+				const auto *item = cache->Find(paths[i], now);
+				assert(item != nullptr);
+
+				if (item->error)
+					std::rethrow_exception(item->error);
+
+				result[i] = ParseResponse(item->body);
+			}
 		} catch (...) {
 			error = std::current_exception();
 			++n_errors;
-			continue;
 		}
 
-		if (cache_size + response.json.size() > MAX_CACHE_SIZE)
-			Clear();
-
-		const bool is_volatile = missing[i].starts_with("/users/"sv) ||
-			missing[i].starts_with("/playlists/"sv) ||
-			missing[i].starts_with("/search/"sv);
-
-		auto &item = cache[missing[i]];
-		cache_size -= item.json.size();
-		item.json = std::move(response.json);
-		item.expires = now + (is_volatile
-				      ? std::chrono::steady_clock::duration{SHORT_EXPIRY}
-				      : std::chrono::steady_clock::duration{LONG_EXPIRY});
-		cache_size += item.json.size();
+		if (is_missing)
+			++m;
 	}
 
-	if (n_errors == paths.size())
+	/* this must be done last, because it may evict other items
+	   from the cache */
+	for (std::size_t i = 0; i < missing.size(); ++i)
+		cache->Put(missing[i], std::move(responses[i]), now);
+
+	if (n_errors > 0 && n_errors == paths.size())
 		std::rethrow_exception(error);
 
-	if (n_errors > 0)
+	if (n_errors > 0 &&
+	    /* log this only once, not each time a suspended command
+	       is repeated */
+	    !ScopeAllowPending::IsAllowed())
 		FmtWarning(tidal_db_domain, "{} of {} requests have failed: {}",
 			   n_errors, paths.size(),
 			   GetFullMessage(error));

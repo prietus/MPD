@@ -119,10 +119,10 @@ Nothing is stored on disk, but responses are cached in memory: those
 which depend on the user's account and search results for 10 minutes,
 others for one day. The command ``update`` discards the cache.
 
-While waiting for a response from Tidal, :program:`MPD` does not
-handle other clients, but playback continues. Since loading all albums
-of an artist can take several seconds, the timeouts of clients may
-need to be increased.
+While a command is waiting for a response from Tidal, other clients
+are not blocked. The exception are commands which modify the queue
+inside a command list. Since loading all albums of an artist can take
+several seconds, the timeouts of clients may need to be increased.
 
 Storage plugins
 ===============

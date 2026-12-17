@@ -9,6 +9,34 @@
 
 #include <cstring>
 
+bool
+Client::HandleCommandResult(CommandResult result) noexcept
+{
+	switch (result) {
+	case CommandResult::OK:
+	case CommandResult::IDLE:
+	case CommandResult::BACKGROUND:
+	case CommandResult::ERROR:
+		break;
+
+	case CommandResult::KILL:
+		partition->instance.Break();
+		Close();
+		return false;
+
+	case CommandResult::FINISH:
+		if (Flush())
+			Close();
+		return false;
+
+	case CommandResult::CLOSE:
+		Close();
+		return false;
+	}
+
+	return true;
+}
+
 BufferedSocket::InputResult
 Client::OnSocketInput(std::span<std::byte> src) noexcept
 {
@@ -30,28 +58,8 @@ Client::OnSocketInput(std::span<std::byte> src) noexcept
 	/* terminate the string at the end of the line */
 	*end = 0;
 
-	CommandResult result = ProcessLine(p);
-	switch (result) {
-	case CommandResult::OK:
-	case CommandResult::IDLE:
-	case CommandResult::BACKGROUND:
-	case CommandResult::ERROR:
-		break;
-
-	case CommandResult::KILL:
-		partition->instance.Break();
-		Close();
+	if (!HandleCommandResult(ProcessLine(p)))
 		return InputResult::CLOSED;
-
-	case CommandResult::FINISH:
-		if (Flush())
-			Close();
-		return InputResult::CLOSED;
-
-	case CommandResult::CLOSE:
-		Close();
-		return InputResult::CLOSED;
-	}
 
 	if (IsExpired()) {
 		Close();

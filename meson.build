@@ -348,6 +348,7 @@ sources = [
   'src/command/CommandError.cxx',
   'src/command/PositionArg.cxx',
   'src/command/AllCommands.cxx',
+  'src/command/SuspendedCommand.cxx',
   'src/command/QueueCommands.cxx',
   'src/command/TagCommands.cxx',
   'src/command/PlayerCommands.cxx',

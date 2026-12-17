@@ -44,10 +44,11 @@ ThreadBackgroundCommand::DeferredFinish() noexcept
 		PrintError(response, error);
 	} else {
 		SendResponse(response);
-		client.WriteOK();
 	}
 
-	client.OnBackgroundCommandFinished();
+	client.OnBackgroundCommandFinished(error
+					   ? CommandResult::ERROR
+					   : CommandResult::OK);
 }
 
 void

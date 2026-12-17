@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <list>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -56,6 +57,30 @@ class Client final
 	const int uid;
 
 	CommandListBuilder cmd_list;
+
+	/**
+	 * A command list which is being processed.
+	 */
+	struct CommandListProgress {
+		/**
+		 * The remaining commands.
+		 */
+		std::list<std::string> list;
+
+		/**
+		 * The index of the next command.
+		 */
+		unsigned next = 0;
+
+		const bool list_ok;
+	};
+
+	/**
+	 * If a command in a command list is being executed in
+	 * background, this remembers how to continue after it has
+	 * finished.
+	 */
+	std::optional<CommandListProgress> suspended_list;
 
 	/** is this client waiting for an "idle" response? */
 	bool idle_waiting = false;
@@ -238,6 +263,13 @@ public:
 	void SetBackgroundCommand(std::unique_ptr<BackgroundCommand> _bc) noexcept;
 
 	/**
+	 * Cancel the current #BackgroundCommand (if there is one)
+	 * without sending a response.  This is only meant to be used
+	 * during shutdown.
+	 */
+	void CancelBackgroundCommand() noexcept;
+
+	/**
 	 * Called by the current #BackgroundCommand when it has
 	 * finished, before sending the response.  This detaches the
 	 * #BackgroundCommand from this object and returns ownership
@@ -247,9 +279,11 @@ public:
 
 	/**
 	 * Called by the finished #BackgroundCommand after sending the
-	 * response.
+	 * response (but without the final "OK").
+	 *
+	 * @param result either OK or ERROR
 	 */
-	void OnBackgroundCommandFinished() noexcept;
+	void OnBackgroundCommandFinished(CommandResult result) noexcept;
 
 	enum class SubscribeResult {
 		/** success */
@@ -316,8 +350,15 @@ public:
 #endif // ENABLE_DATABASE
 
 private:
-	CommandResult ProcessCommandList(bool list_ok,
-					 std::list<std::string> &&list) noexcept;
+	CommandResult ProcessCommandList(CommandListProgress &&progress) noexcept;
+
+	/**
+	 * Handle a #CommandResult which affects the connection.
+	 *
+	 * @return false if the connection was closed (and this object
+	 * was deleted)
+	 */
+	bool HandleCommandResult(CommandResult result) noexcept;
 
 	CommandResult ProcessLine(char *line) noexcept;
 

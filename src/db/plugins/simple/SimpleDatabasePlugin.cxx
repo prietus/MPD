@@ -7,7 +7,9 @@
 #include "Mount.hxx"
 #include "db/DatabasePlugin.hxx"
 #include "db/plugins/tidal/TidalDatabasePlugin.hxx"
+#include "event/PendingOperation.hxx"
 #include "db/Selection.hxx"
+#include "song/Filter.hxx"
 #include "db/Helpers.hxx"
 #include "db/Stats.hxx"
 #include "db/UniqueTags.hxx"
@@ -42,7 +44,8 @@
 
 static constexpr Domain simple_db_domain("simple_db");
 
-inline SimpleDatabase::SimpleDatabase(const ConfigBlock &block,
+inline SimpleDatabase::SimpleDatabase(EventLoop &_main_event_loop,
+				      const ConfigBlock &block,
 				      DatabaseListener &_listener)
 	:Database(simple_db_plugin),
 	 path(block.GetPath("path")),
@@ -52,6 +55,7 @@ inline SimpleDatabase::SimpleDatabase(const ConfigBlock &block,
 #endif
 	 hide_playlist_targets(block.GetBlockValue("hide_playlist_targets", true)),
 	 tidal_directory(block.GetBlockValue("tidal_directory", "")),
+	 main_event_loop(&_main_event_loop),
 	 listener(&_listener)
 {
 	if (!tidal_directory.empty() &&
@@ -83,11 +87,12 @@ SimpleDatabase::SimpleDatabase(AllocatedPath &&_path,
 }
 
 DatabasePtr
-SimpleDatabase::Create(EventLoop &, EventLoop &,
+SimpleDatabase::Create(EventLoop &main_event_loop, EventLoop &,
 		       DatabaseListener &listener,
 		       const ConfigBlock &block)
 {
-	return std::make_unique<SimpleDatabase>(block, listener);
+	return std::make_unique<SimpleDatabase>(main_event_loop, block,
+						listener);
 }
 
 void
@@ -194,7 +199,7 @@ void
 SimpleDatabase::MountTidal()
 {
 #ifdef ENABLE_TIDAL
-	auto db = CreateMountedTidalDatabase(*listener);
+	auto db = CreateMountedTidalDatabase(*main_event_loop, *listener);
 	db->Open();
 	Mount(tidal_directory.c_str(), std::move(db));
 #else
@@ -312,11 +317,47 @@ CheckSelection(DatabaseSelection selection) noexcept
 }
 
 void
+SimpleDatabase::PrefetchTidal(const DatabaseSelection &selection,
+			      bool want_songs) const
+{
+#ifndef ENABLE_TIDAL
+	(void)selection;
+	(void)want_songs;
+#else
+	if (!ScopeAllowPending::IsAllowed() || tidal_directory.empty() ||
+	    !selection.uri.empty() || !selection.recursive || !want_songs)
+		return;
+
+	const Database *db;
+
+	{
+		const ScopeDatabaseLock protect;
+		const auto *directory = root->FindChild(tidal_directory);
+		if (directory == nullptr || !directory->IsMount())
+			return;
+
+		db = directory->mounted_database.get();
+	}
+
+	/* like WalkMount() */
+	SongFilter filter;
+	if (selection.filter != nullptr)
+		filter = selection.filter->WithoutBasePrefix(tidal_directory);
+
+	PrefetchTidalDatabase(*db, DatabaseSelection{"", true, selection.filter != nullptr ? &filter : nullptr});
+#endif
+}
+
+void
 SimpleDatabase::Visit(const DatabaseSelection &selection,
 		      VisitDirectory visit_directory,
 		      VisitSong visit_song,
 		      VisitPlaylist visit_playlist) const
 {
+	/* must be done before the visitor is called for the first
+	   (local) song */
+	PrefetchTidal(selection, !!visit_song);
+
 	ScopeDatabaseLock protect;
 
 	auto r = root->LookupDirectory(selection.uri);
@@ -332,6 +373,10 @@ SimpleDatabase::Visit(const DatabaseSelection &selection,
 
 		return;
 	}
+
+	/* once the visitor has been called, this method must not be
+	   interrupted */
+	const ScopeAllowPending no_pending{false};
 
 	DatabaseVisitorHelper helper(CheckSelection(selection), visit_song);
 
@@ -388,6 +433,10 @@ SimpleDatabase::CollectUniqueTags(const DatabaseSelection &selection,
 
 	RecursiveMap<std::string> result;
 
+	/* do this first, because it may throw OperationPending */
+	for (const auto *db : LockGetMounts())
+		Merge(result, db->CollectUniqueTags(selection, tag_types));
+
 	{
 		const ScopeDatabaseLock protect;
 		root->Walk(true, selection.filter,
@@ -398,9 +447,6 @@ SimpleDatabase::CollectUniqueTags(const DatabaseSelection &selection,
 						       tag_types);
 			   }, {});
 	}
-
-	for (const auto *db : LockGetMounts())
-		Merge(result, db->CollectUniqueTags(selection, tag_types));
 
 	return result;
 }

@@ -7,12 +7,14 @@
 
 #include <nlohmann/json_fwd.hpp>
 
-#include <chrono>
-#include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+
+class EventLoop;
+class TidalResponseCache;
 
 struct TidalArtist {
 	std::string id, name;
@@ -49,7 +51,8 @@ struct TidalTrack {
 /**
  * Provides access to the Tidal catalog and to the user's collection.
  * All methods block until the server has responded, but responses are
- * cached.
+ * cached.  If #ScopeAllowPending allows it, they throw
+ * #OperationPending instead of blocking.
  *
  * This class is not thread-safe.  Unless otherwise noted, all methods
  * throw on error.
@@ -66,26 +69,22 @@ class TidalCatalog {
 	 */
 	static constexpr std::size_t PAGE_SIZE = 100;
 
-	struct CacheItem {
-		std::string json;
-		std::chrono::steady_clock::time_point expires;
-	};
+	EventLoop &event_loop;
 
-	std::map<std::string, CacheItem, std::less<>> cache;
-
-	/**
-	 * The total size of all strings in the #cache.
-	 */
-	std::size_t cache_size = 0;
+	const std::shared_ptr<TidalResponseCache> cache;
 
 public:
 	/**
+	 * @param _event_loop the main #EventLoop
+	 */
+	explicit TidalCatalog(EventLoop &_event_loop) noexcept;
+
+	~TidalCatalog() noexcept;
+
+	/**
 	 * Discard all cached responses.
 	 */
-	void Clear() noexcept {
-		cache.clear();
-		cache_size = 0;
-	}
+	void Clear() noexcept;
 
 	std::vector<TidalAlbum> GetFavoriteAlbums();
 	std::vector<TidalArtist> GetFavoriteArtists();
