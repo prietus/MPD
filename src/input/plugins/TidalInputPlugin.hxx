@@ -3,4 +3,14 @@
 
 #pragma once
 
+class TidalClient;
+
 extern const struct InputPlugin tidal_input_plugin;
+
+/**
+ * Returns the global #TidalClient instance or nullptr if the plugin
+ * is not configured.
+ */
+[[gnu::pure]]
+TidalClient *
+GetTidalClient() noexcept;

@@ -7,6 +7,8 @@
 #include "plugins/simple/SimpleDatabasePlugin.hxx"
 #include "plugins/ProxyDatabasePlugin.hxx"
 #include "plugins/upnp/UpnpDatabasePlugin.hxx"
+#include "plugins/tidal/TidalDatabasePlugin.hxx"
+#include "input/Features.h" // for ENABLE_TIDAL
 
 #include <string.h>
 
@@ -17,6 +19,9 @@ constinit const DatabasePlugin *const database_plugins[] = {
 #endif
 #ifdef ENABLE_UPNP
 	&upnp_db_plugin,
+#endif
+#ifdef ENABLE_TIDAL
+	&tidal_db_plugin,
 #endif
 	nullptr
 };

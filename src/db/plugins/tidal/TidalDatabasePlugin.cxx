@@ -1,0 +1,666 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright The Music Player Daemon Project
+
+#include "TidalDatabasePlugin.hxx"
+#include "Catalog.hxx"
+#include "Names.hxx"
+#include "Query.hxx"
+#include "db/DatabaseError.hxx"
+#include "db/DatabaseListener.hxx"
+#include "db/DatabasePlugin.hxx"
+#include "db/Interface.hxx"
+#include "db/LightDirectory.hxx"
+#include "db/Selection.hxx"
+#include "db/Stats.hxx"
+#include "db/UniqueTags.hxx"
+#include "db/VHelper.hxx"
+#include "song/Filter.hxx"
+#include "song/LightSong.hxx"
+#include "song/StringFilter.hxx"
+#include "song/TagSongFilter.hxx"
+#include "tag/Builder.hxx"
+#include "tag/VisitFallback.hxx"
+#include "util/Domain.hxx"
+#include "util/RecursiveMap.hxx"
+#include "util/StringSplit.hxx"
+#include "Log.hxx"
+
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <set>
+#include <string>
+#include <utility>
+
+using std::string_view_literals::operator""sv;
+
+static constexpr Domain tidal_db_domain("tidal_db");
+
+/* the names of the top-level directories */
+static constexpr auto ALBUMS = "Albums"sv;
+static constexpr auto ARTISTS = "Artists"sv;
+static constexpr auto PLAYLISTS = "Playlists"sv;
+static constexpr auto TRACKS = "Tracks"sv;
+
+/* the names of special directories inside an artist */
+static constexpr auto SINGLES = "Singles & EPs"sv;
+static constexpr auto TOP_TRACKS = "Top Tracks"sv;
+
+/**
+ * Do not load the tracks of more than this number of albums (or
+ * playlists) at a time, because each one needs a HTTP request, and
+ * MPD can't handle other clients meanwhile.
+ */
+static constexpr std::size_t MAX_CONTAINERS = 150;
+
+/**
+ * Do not load more than this number of albums found by a search.
+ */
+static constexpr std::size_t MAX_SEARCH_ALBUMS = 20;
+
+namespace {
+
+/**
+ * A #LightSong which owns all of its data.
+ */
+struct TidalSongData {
+	const TidalTrack track;
+
+	explicit TidalSongData(TidalTrack &&_track) noexcept
+		:track(std::move(_track)) {}
+};
+
+struct TidalSong final : TidalSongData, LightSong {
+	explicit TidalSong(TidalTrack &&_track) noexcept
+		:TidalSongData(std::move(_track)),
+		 LightSong(track.uri.c_str(), track.tag) {}
+};
+
+/**
+ * Passes songs to a #VisitSong function, but only those which match
+ * the filter, and each one only once.
+ */
+class SongSink {
+	const SongFilter *const filter;
+	const VisitSong &visit_song;
+
+	std::set<std::string, std::less<>> seen;
+
+public:
+	SongSink(const SongFilter *_filter, const VisitSong &_visit_song) noexcept
+		:filter(_filter), visit_song(_visit_song) {}
+
+	bool empty() const noexcept {
+		return seen.empty();
+	}
+
+	void Add(std::span<const TidalTrack> tracks) {
+		for (const auto &i : tracks) {
+			const LightSong song{i.uri.c_str(), i.tag};
+			if (MatchTidalSong(filter, song) &&
+			    seen.emplace(i.uri).second)
+				visit_song(song);
+		}
+	}
+
+	/**
+	 * Like Add(), but keep duplicates, because they are
+	 * intentional in a playlist.
+	 */
+	void AddPlaylist(std::span<const TidalTrack> tracks) {
+		for (const auto &i : tracks) {
+			const LightSong song{i.uri.c_str(), i.tag};
+			if (MatchTidalSong(filter, song))
+				visit_song(song);
+		}
+	}
+};
+
+class TidalDatabase final : public Database {
+	DatabaseListener &listener;
+
+	/**
+	 * This is only a cache, therefore it can be modified by
+	 * "const" methods.  It is not protected by a mutex because
+	 * this plugin sets #FLAG_MAIN_THREAD_ONLY.
+	 */
+	mutable TidalCatalog catalog;
+
+	unsigned update_id = 0;
+
+public:
+	explicit TidalDatabase(DatabaseListener &_listener) noexcept
+		:Database(tidal_db_plugin), listener(_listener) {}
+
+	static DatabasePtr Create(EventLoop &, EventLoop &,
+				  DatabaseListener &listener,
+				  const ConfigBlock &) {
+		return std::make_unique<TidalDatabase>(listener);
+	}
+
+	/* virtual methods from class Database */
+	void Close() noexcept override {
+		catalog.Clear();
+	}
+
+	const LightSong *GetSong(std::string_view uri) const override;
+
+	void ReturnSong(const LightSong *song) const noexcept override {
+		delete static_cast<const TidalSong *>(song);
+	}
+
+	void Visit(const DatabaseSelection &selection,
+		   VisitDirectory visit_directory,
+		   VisitSong visit_song,
+		   VisitPlaylist visit_playlist) const override;
+
+	RecursiveMap<std::string> CollectUniqueTags(const DatabaseSelection &selection,
+						    std::span<const TagType> tag_types) const override;
+
+	DatabaseStats GetStats(const DatabaseSelection &) const override {
+		/* counting would require loading the whole
+		   collection */
+		DatabaseStats stats;
+		stats.Clear();
+		return stats;
+	}
+
+	unsigned Update(const char *uri_utf8, bool discard) override;
+
+	std::chrono::system_clock::time_point GetUpdateStamp() const noexcept override {
+		return std::chrono::system_clock::time_point::min();
+	}
+
+private:
+	/**
+	 * Visit one directory.
+	 */
+	void Walk(std::string_view uri, bool recursive,
+		  const VisitDirectory &visit_directory,
+		  SongSink *sink) const;
+
+	void WalkAlbums(std::string_view parent,
+			std::span<const TidalAlbum> albums, bool with_artist,
+			std::string_view name, bool recursive,
+			const VisitDirectory &visit_directory,
+			SongSink *sink) const;
+
+	void WalkArtist(std::string_view path, const TidalArtist &artist,
+			std::string_view rest, bool recursive,
+			const VisitDirectory &visit_directory,
+			SongSink *sink) const;
+
+	void WalkPlaylists(std::string_view name, bool recursive,
+			   const VisitDirectory &visit_directory,
+			   SongSink *sink) const;
+
+	/**
+	 * Visit the user's favorite albums and tracks.
+	 */
+	void VisitCollection(SongSink &sink) const;
+
+	void Search(const SongFilter &filter, SongSink &sink) const;
+
+	/**
+	 * Find an artist, preferring those in the user's collection.
+	 */
+	std::vector<TidalArtist> FindArtist(const StringFilter &name) const;
+
+	/**
+	 * Returns all albums of the given artist, beginning with
+	 * those in the user's collection.
+	 */
+	std::vector<TidalAlbum> GetAllAlbums(const TidalArtist &artist) const;
+
+	/**
+	 * Find albums which may match the query.
+	 */
+	std::vector<TidalAlbum> FindAlbums(const TidalQuery &query) const;
+
+	std::vector<TidalTrack> GetAlbumTracks(std::span<const TidalAlbum> albums,
+					       std::size_t max=MAX_CONTAINERS) const;
+};
+
+} // anonymous namespace
+
+[[noreturn]]
+static void
+ThrowNotFound(const char *msg)
+{
+	throw DatabaseError(DatabaseErrorCode::NOT_FOUND, msg);
+}
+
+static void
+EmitDirectory(const VisitDirectory &visit_directory,
+	      std::string_view parent, std::string_view name)
+{
+	if (!visit_directory)
+		return;
+
+	const auto uri = parent.empty()
+		? std::string{name}
+		: fmt::format("{}/{}"sv, parent, name);
+	visit_directory(LightDirectory{uri.c_str(), std::chrono::system_clock::time_point::min()});
+}
+
+/**
+ * Look up an item by its directory name.  Throws if there is none.
+ */
+template<typename T>
+static const T &
+FindName(std::span<const T> items, std::span<const std::string> names,
+	 std::string_view name)
+{
+	const auto i = std::find(names.begin(), names.end(), name);
+	if (i == names.end())
+		ThrowNotFound("No such directory");
+
+	return items[std::distance(names.begin(), i)];
+}
+
+template<typename T>
+static std::span<const T>
+Limit(std::span<const T> items, std::size_t max) noexcept
+{
+	if (items.size() <= max)
+		return items;
+
+	FmtWarning(tidal_db_domain,
+		   "Loading only the first {} of {} albums/playlists",
+		   max, items.size());
+	return items.first(max);
+}
+
+std::vector<TidalTrack>
+TidalDatabase::GetAlbumTracks(std::span<const TidalAlbum> albums,
+			      std::size_t max) const
+{
+	return catalog.GetAlbumTracks(Limit(albums, max));
+}
+
+const LightSong *
+TidalDatabase::GetSong(std::string_view uri) const
+{
+	const auto id = ParseTidalTrackUri(uri);
+	if (id.empty())
+		ThrowNotFound("No such song");
+
+	return new TidalSong(catalog.GetTrack(id));
+}
+
+unsigned
+TidalDatabase::Update(const char *, bool)
+{
+	/* there is nothing to be updated, but this is a good way for
+	   the user to see changes to the collection immediately */
+	catalog.Clear();
+	listener.OnDatabaseModified();
+
+	if (++update_id == 0)
+		++update_id;
+	return update_id;
+}
+
+void
+TidalDatabase::WalkAlbums(std::string_view parent,
+			  std::span<const TidalAlbum> albums, bool with_artist,
+			  std::string_view name, bool recursive,
+			  const VisitDirectory &visit_directory,
+			  SongSink *sink) const
+{
+	const auto names = MakeTidalNames(albums, with_artist);
+
+	if (!name.empty()) {
+		const auto &album = FindName(albums, std::span<const std::string>{names}, name);
+		if (sink != nullptr)
+			sink->Add(catalog.GetAlbumTracks({&album, 1}));
+		return;
+	}
+
+	for (const auto &i : names)
+		EmitDirectory(visit_directory, parent, i);
+
+	if (recursive && sink != nullptr)
+		sink->Add(GetAlbumTracks(albums));
+}
+
+void
+TidalDatabase::WalkArtist(std::string_view path, const TidalArtist &artist,
+			  std::string_view rest, bool recursive,
+			  const VisitDirectory &visit_directory,
+			  SongSink *sink) const
+{
+	if (const auto [dir, name] = Split(rest, '/'); dir == SINGLES) {
+		WalkAlbums(fmt::format("{}/{}"sv, path, SINGLES),
+			   catalog.GetArtistSingles(artist.id), false,
+			   name, recursive, visit_directory, sink);
+		return;
+	}
+
+	if (rest == TOP_TRACKS) {
+		if (sink != nullptr)
+			sink->Add(catalog.GetArtistTopTracks(artist.id));
+		return;
+	}
+
+	if (rest.empty()) {
+		EmitDirectory(visit_directory, path, TOP_TRACKS);
+		EmitDirectory(visit_directory, path, SINGLES);
+	}
+
+	/* the special directories are not included in recursive walks,
+	   because most of their songs are on the albums as well */
+	WalkAlbums(path, catalog.GetArtistAlbums(artist.id), false,
+		   rest, recursive, visit_directory, sink);
+}
+
+void
+TidalDatabase::WalkPlaylists(std::string_view name, bool recursive,
+			     const VisitDirectory &visit_directory,
+			     SongSink *sink) const
+{
+	const auto playlists = catalog.GetPlaylists();
+	const auto names = MakeTidalNames(playlists);
+
+	if (!name.empty()) {
+		const auto &playlist = FindName(std::span<const TidalPlaylist>{playlists},
+						std::span<const std::string>{names},
+						name);
+		if (sink != nullptr)
+			sink->AddPlaylist(catalog.GetPlaylistTracks(playlist.id));
+		return;
+	}
+
+	for (const auto &i : names)
+		EmitDirectory(visit_directory, PLAYLISTS, i);
+
+	if (recursive && sink != nullptr)
+		for (const auto &i : Limit(std::span<const TidalPlaylist>{playlists}, MAX_CONTAINERS))
+			sink->Add(catalog.GetPlaylistTracks(i.id));
+}
+
+void
+TidalDatabase::Walk(std::string_view uri, bool recursive,
+		    const VisitDirectory &visit_directory,
+		    SongSink *sink) const
+{
+	if (uri.empty()) {
+		for (const auto i : {ALBUMS, ARTISTS, PLAYLISTS, TRACKS})
+			EmitDirectory(visit_directory, {}, i);
+
+		if (recursive && sink != nullptr)
+			VisitCollection(*sink);
+		return;
+	}
+
+	const auto [top, rest] = Split(uri, '/');
+
+	if (top == ALBUMS) {
+		WalkAlbums(ALBUMS, catalog.GetFavoriteAlbums(), true,
+			   rest, recursive, visit_directory, sink);
+	} else if (top == ARTISTS) {
+		const auto artists = catalog.GetFavoriteArtists();
+		const auto names = MakeTidalNames(artists);
+
+		if (rest.empty()) {
+			if (recursive && sink != nullptr)
+				throw std::runtime_error{"Too many songs; please choose an artist"};
+
+			for (const auto &i : names)
+				EmitDirectory(visit_directory, ARTISTS, i);
+			return;
+		}
+
+		const auto [name, in_artist] = Split(rest, '/');
+		const auto &artist = FindName(std::span<const TidalArtist>{artists},
+					      std::span<const std::string>{names},
+					      name);
+		WalkArtist(fmt::format("{}/{}"sv, ARTISTS, name), artist,
+			   in_artist, recursive, visit_directory, sink);
+	} else if (top == PLAYLISTS) {
+		WalkPlaylists(rest, recursive, visit_directory, sink);
+	} else if (uri == TRACKS) {
+		if (sink != nullptr)
+			sink->Add(catalog.GetFavoriteTracks());
+	} else
+		ThrowNotFound("No such directory");
+}
+
+void
+TidalDatabase::VisitCollection(SongSink &sink) const
+{
+	sink.Add(GetAlbumTracks(catalog.GetFavoriteAlbums()));
+	sink.Add(catalog.GetFavoriteTracks());
+}
+
+std::vector<TidalArtist>
+TidalDatabase::FindArtist(const StringFilter &name) const
+{
+	for (auto &i : catalog.GetFavoriteArtists())
+		if (name.Match(i.name.c_str()))
+			return {std::move(i)};
+
+	for (auto &i : catalog.GetFavoriteAlbums())
+		if (name.Match(i.artist.name.c_str()))
+			return {std::move(i.artist)};
+
+	for (auto &i : catalog.SearchArtists(name.GetValue()))
+		if (name.Match(i.name.c_str()))
+			return {std::move(i)};
+
+	return {};
+}
+
+std::vector<TidalAlbum>
+TidalDatabase::GetAllAlbums(const TidalArtist &artist) const
+{
+	auto albums = catalog.GetFavoriteAlbums();
+	std::erase_if(albums, [&artist](const auto &i){
+		return i.artist.id != artist.id;
+	});
+
+	const std::size_t n_favorites = albums.size();
+	for (auto &i : catalog.GetArtistAlbums(artist.id))
+		if (std::none_of(albums.begin(), std::next(albums.begin(), n_favorites),
+				 [&i](const auto &j){ return i.id == j.id; }))
+			albums.emplace_back(std::move(i));
+
+	return albums;
+}
+
+std::vector<TidalAlbum>
+TidalDatabase::FindAlbums(const TidalQuery &query) const
+{
+	const auto no_match = [&query](const auto &i){
+		return query.album != nullptr &&
+			!query.album->Match(i.title.c_str());
+	};
+
+	if (query.artist != nullptr) {
+		for (const auto &artist : FindArtist(*query.artist)) {
+			auto albums = GetAllAlbums(artist);
+			std::erase_if(albums, no_match);
+
+			if (albums.empty() && query.album != nullptr) {
+				albums = catalog.GetArtistSingles(artist.id);
+				std::erase_if(albums, no_match);
+			}
+
+			if (!albums.empty())
+				return albums;
+		}
+	}
+
+	if (query.album == nullptr)
+		return {};
+
+	auto albums = catalog.GetFavoriteAlbums();
+	std::erase_if(albums, no_match);
+
+	for (auto &i : catalog.SearchAlbums(query.text))
+		if (!no_match(i) &&
+		    std::none_of(albums.begin(), albums.end(),
+				 [&i](const auto &j){ return i.id == j.id; }))
+			albums.emplace_back(std::move(i));
+
+	if (albums.size() > MAX_SEARCH_ALBUMS)
+		albums.resize(MAX_SEARCH_ALBUMS);
+
+	return albums;
+}
+
+void
+TidalDatabase::Search(const SongFilter &filter, SongSink &sink) const
+{
+	const TidalQuery query{filter};
+
+	if (!query.track_id.empty()) {
+		const auto track = catalog.GetTrack(query.track_id);
+		sink.Add({&track, 1});
+		return;
+	}
+
+	if (query.text.empty()) {
+		/* Tidal can't search for this; look only in the
+		   user's collection */
+		VisitCollection(sink);
+		return;
+	}
+
+	if (!query.has_title) {
+		sink.Add(GetAlbumTracks(FindAlbums(query)));
+
+		if (query.artist != nullptr && !sink.empty())
+			return;
+	}
+
+	sink.Add(catalog.SearchTracks(query.text));
+}
+
+void
+TidalDatabase::Visit(const DatabaseSelection &selection,
+		     VisitDirectory visit_directory,
+		     VisitSong visit_song,
+		     VisitPlaylist) const
+{
+	/* the helper emulates "sort" and "window" */
+	DatabaseSelection helper_selection{selection};
+	helper_selection.uri.clear();
+	helper_selection.filter = nullptr;
+	DatabaseVisitorHelper helper{std::move(helper_selection), visit_song};
+
+	SongSink sink{selection.filter, visit_song};
+
+	if (selection.uri.empty() && selection.recursive &&
+	    selection.filter != nullptr && !selection.filter->IsEmpty()) {
+		if (visit_song)
+			Search(*selection.filter, sink);
+	} else
+		Walk(selection.uri, selection.recursive, visit_directory,
+		     visit_song ? &sink : nullptr);
+
+	helper.Commit();
+}
+
+static constexpr bool
+IsArtistTag(TagType type) noexcept
+{
+	return type == TAG_ARTIST || type == TAG_ARTIST_SORT ||
+		type == TAG_ALBUM_ARTIST || type == TAG_ALBUM_ARTIST_SORT;
+}
+
+/**
+ * Is this tag known without loading the tracks of an album?
+ */
+static constexpr bool
+IsAlbumTag(TagType type) noexcept
+{
+	return IsArtistTag(type) || type == TAG_ALBUM ||
+		type == TAG_ALBUM_SORT || type == TAG_DATE;
+}
+
+[[gnu::pure]]
+static bool
+IsAlbumFilter(const SongFilter &filter) noexcept
+{
+	return std::all_of(filter.GetItems().begin(), filter.GetItems().end(),
+			   [](const auto &i){
+		const auto *t = dynamic_cast<const TagSongFilter *>(i.get());
+		return t != nullptr && IsAlbumTag(t->GetTagType());
+	});
+}
+
+static void
+AddUniqueTags(RecursiveMap<std::string> &result, const Tag &tag,
+	      std::span<const TagType> tag_types) noexcept
+{
+	if (tag_types.empty())
+		return;
+
+	VisitTagWithFallbackOrEmpty(tag, tag_types.front(), [&](const char *value){
+		AddUniqueTags(result[value], tag, tag_types.subspan(1));
+	});
+}
+
+static Tag
+MakeAlbumTag(const TidalAlbum &album) noexcept
+{
+	TagBuilder b;
+	b.AddItem(TAG_ARTIST, album.artist.name);
+	b.AddItem(TAG_ALBUM_ARTIST, album.artist.name);
+	b.AddItem(TAG_ALBUM, album.title);
+	if (!album.date.empty())
+		b.AddItem(TAG_DATE, album.date);
+	return b.Commit();
+}
+
+RecursiveMap<std::string>
+TidalDatabase::CollectUniqueTags(const DatabaseSelection &selection,
+				 std::span<const TagType> tag_types) const
+{
+	const auto *const filter = selection.filter;
+	const bool filtered = filter != nullptr && !filter->IsEmpty();
+
+	if (!selection.uri.empty() ||
+	    !std::all_of(tag_types.begin(), tag_types.end(), IsAlbumTag) ||
+	    (filtered && !IsAlbumFilter(*filter)))
+		return ::CollectUniqueTags(*this, selection, tag_types);
+
+	/* fast path: the album metadata is enough */
+
+	RecursiveMap<std::string> result;
+	std::vector<TidalAlbum> albums;
+
+	if (filtered) {
+		const TidalQuery query{*filter};
+		if (!query.text.empty())
+			albums = query.artist != nullptr || query.album != nullptr
+				? FindAlbums(query)
+				: catalog.SearchAlbums(query.text);
+		else
+			albums = catalog.GetFavoriteAlbums();
+	} else {
+		albums = catalog.GetFavoriteAlbums();
+
+		if (std::all_of(tag_types.begin(), tag_types.end(), IsArtistTag))
+			for (const auto &i : catalog.GetFavoriteArtists()) {
+				TagBuilder b;
+				b.AddItem(TAG_ARTIST, i.name);
+				AddUniqueTags(result, b.Commit(), tag_types);
+			}
+	}
+
+	for (const auto &i : albums) {
+		const auto tag = MakeAlbumTag(i);
+		if (MatchTidalSong(filter, LightSong{"", tag}))
+			AddUniqueTags(result, tag, tag_types);
+	}
+
+	return result;
+}
+
+const DatabasePlugin tidal_db_plugin = {
+	"tidal",
+	DatabasePlugin::FLAG_MAIN_THREAD_ONLY,
+	TidalDatabase::Create,
+};

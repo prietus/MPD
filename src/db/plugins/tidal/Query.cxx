@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright The Music Player Daemon Project
+
+#include "Query.hxx"
+#include "song/BaseSongFilter.hxx"
+#include "song/Filter.hxx"
+#include "song/LightSong.hxx"
+#include "song/StringFilter.hxx"
+#include "song/TagSongFilter.hxx"
+#include "song/UriSongFilter.hxx"
+#include "tag/Tag.hxx"
+#include "util/CharUtil.hxx"
+#include "util/IterableSplitString.hxx"
+#include "util/StringCompare.hxx"
+
+#include <algorithm>
+
+using std::string_view_literals::operator""sv;
+
+std::string_view
+ParseTidalTrackUri(std::string_view uri) noexcept
+{
+	if (!SkipPrefix(uri, "tidal://track/"sv) || uri.empty() ||
+	    uri.size() > 20 ||
+	    !std::all_of(uri.begin(), uri.end(), IsDigitASCII))
+		return {};
+
+	return uri;
+}
+
+/**
+ * Does this filter look for a certain string (and not for its
+ * absence)?
+ */
+[[gnu::pure]]
+static bool
+IsPositive(const StringFilter &f) noexcept
+{
+	return !f.IsNegated() && !f.IsRegex() && !f.empty();
+}
+
+static constexpr bool
+IsAnyTag(TagType type) noexcept
+{
+	return type == TAG_NUM_OF_ITEM_TYPES;
+}
+
+TidalQuery::TidalQuery(const SongFilter &filter) noexcept
+{
+	for (const auto &i : filter.GetItems()) {
+		if (const auto *u = dynamic_cast<const UriSongFilter *>(i.get())) {
+			if (const auto &f = u->GetFilter();
+			    IsPositive(f) && f.GetPosition() == StringFilter::Position::FULL)
+				track_id = ParseTidalTrackUri(f.GetValue());
+			continue;
+		}
+
+		const auto *t = dynamic_cast<const TagSongFilter *>(i.get());
+		if (t == nullptr || !IsPositive(t->GetFilter()))
+			continue;
+
+		const auto &f = t->GetFilter();
+
+		switch (t->GetTagType()) {
+		case TAG_ARTIST:
+		case TAG_ARTIST_SORT:
+		case TAG_ALBUM_ARTIST:
+		case TAG_ALBUM_ARTIST_SORT:
+			if (f.GetPosition() == StringFilter::Position::FULL)
+				artist = &f;
+			break;
+
+		case TAG_ALBUM:
+		case TAG_ALBUM_SORT:
+			album = &f;
+			break;
+
+		case TAG_TITLE:
+		case TAG_TITLE_SORT:
+			has_title = true;
+			break;
+
+		default:
+			if (!IsAnyTag(t->GetTagType()))
+				/* Tidal can't search for this */
+				continue;
+
+			has_title = true;
+			break;
+		}
+
+		/* avoid repeating the same text, e.g. if both
+		   "Artist" and "AlbumArtist" are specified */
+		if (text.find(f.GetValue()) == text.npos) {
+			if (!text.empty())
+				text.push_back(' ');
+			text += f.GetValue();
+		}
+	}
+}
+
+[[gnu::pure]]
+static bool
+MatchAnyWords(std::string_view words, const Tag &tag) noexcept
+{
+	for (const auto word : IterableSplitString(words, ' ')) {
+		if (word.empty())
+			continue;
+
+		const StringFilter f{
+			std::string{word}, true, true,
+			StringFilter::Position::ANYWHERE, false,
+		};
+
+		if (std::none_of(tag.begin(), tag.end(), [&f](const auto &item){
+			return f.Match(item.value);
+		}))
+			return false;
+	}
+
+	return true;
+}
+
+bool
+MatchTidalSong(const SongFilter *filter, const LightSong &song) noexcept
+{
+	if (filter == nullptr)
+		return true;
+
+	for (const auto &i : filter->GetItems()) {
+		if (dynamic_cast<const BaseSongFilter *>(i.get()) != nullptr)
+			continue;
+
+		if (const auto *t = dynamic_cast<const TagSongFilter *>(i.get());
+		    t != nullptr && IsAnyTag(t->GetTagType()) &&
+		    IsPositive(t->GetFilter()) &&
+		    t->GetFilter().GetPosition() == StringFilter::Position::ANYWHERE) {
+			if (!MatchAnyWords(t->GetValue(), song.tag))
+				return false;
+			continue;
+		}
+
+		if (!i->Match(song))
+			return false;
+	}
+
+	return true;
+}

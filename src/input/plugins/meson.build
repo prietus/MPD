@@ -73,6 +73,7 @@ if enable_tidal
     'TidalClient.cxx',
     'TidalDash.cxx',
     'TidalError.cxx',
+    'TidalFetch.cxx',
     'TidalInputPlugin.cxx',
     'TidalManifest.cxx',
     'TidalMp4.cxx',
@@ -81,6 +82,7 @@ if enable_tidal
     'TidalSegmentInputStream.cxx',
     'TidalSession.cxx',
     'TidalTagScanner.cxx',
+    'TidalTrack.cxx',
   ]
 endif
 

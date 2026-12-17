@@ -4,7 +4,7 @@
 #include "input/plugins/TidalManifest.hxx"
 #include "input/plugins/TidalMp4.hxx"
 #include "input/plugins/TidalSession.hxx"
-#include "input/plugins/TidalTagScanner.hxx"
+#include "input/plugins/TidalTrack.hxx"
 #include "tag/Tag.hxx"
 
 #include <gtest/gtest.h>
@@ -102,6 +102,9 @@ TEST(Tidal, Track)
 	EXPECT_STREQ(tag.GetValue(TAG_ALBUM), "L");
 	EXPECT_STREQ(tag.GetValue(TAG_TRACK), "3");
 	EXPECT_STREQ(tag.GetValue(TAG_DISC), "1");
+
+	EXPECT_STREQ(ParseTidalTrack(R"({"title":"T","version":"Live"})"sv).GetValue(TAG_TITLE), "T (Live)");
+	EXPECT_STREQ(ParseTidalTrack(R"J({"title":"T (Live)","version":"Live"})J"sv).GetValue(TAG_TITLE), "T (Live)");
 }
 
 static constexpr auto dash_begin = R"(<?xml version="1.0"?>

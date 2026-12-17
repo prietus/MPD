@@ -70,6 +70,49 @@ Provides access to UPnP media servers.
    * - **interface**
      - Interface used to discover media servers. Decided by upnp if left unconfigured.
 
+.. _tidal_database:
+
+tidal
+-----
+
+Provides access to the catalog of the commercial streaming service
+Tidal. It uses the session of the :ref:`tidal input plugin
+<input_tidal>`, which must be configured as well:
+
+.. code-block:: none
+
+    input {
+        plugin "tidal"
+        session_file "~/.config/mpd/tidal.json"
+    }
+
+    database {
+        plugin "tidal"
+    }
+
+This plugin has no settings. It cannot be combined with a local music
+directory, because :program:`MPD` supports only one database.
+
+- The directories contain the favorite albums, artists and tracks of
+  the user and their playlists. Each artist directory contains all of
+  the artist's albums.
+- Searching covers the whole Tidal catalog (but Tidal limits the
+  number of results). Tags which are unknown to Tidal's search, such
+  as ``genre``, are only looked up in the user's favorite albums and
+  tracks.
+- Listing all artists or albums (e.g. for the "media library" of a
+  client) or all songs is limited to the user's favorites; for a given
+  artist, all albums are shown.
+
+Nothing is stored on disk, but responses are cached in memory: those
+which depend on the user's account and search results for 10 minutes,
+others for one day. The command ``update`` discards the cache.
+
+While waiting for a response from Tidal, :program:`MPD` does not
+handle other clients, but playback continues. Since loading all albums
+of an artist can take several seconds, the timeouts of clients may
+need to be increased.
+
 Storage plugins
 ===============
 
@@ -368,6 +411,8 @@ in the form ``qobuz://track/ID``, e.g.:
    * - **format_id N**
      - The `Qobuz format identifier <https://github.com/Qobuz/api-documentation/blob/master/endpoints/track/getFileUrl.md#parameters>`_, i.e. a number which chooses the format and quality to be requested from Qobuz. The default is "5" (320 kbit/s MP3).
 
+.. _input_tidal:
+
 tidal
 -----
 
@@ -399,6 +444,9 @@ must be allowed to write to it (and to its directory), because it
 needs to update the file each time Tidal replaces the refresh
 token. Do not share this file with other programs.
 
+To browse and search Tidal, see the :ref:`tidal database plugin
+<tidal_database>`.
+
 .. list-table::
    :widths: 20 80
    :header-rows: 1
@@ -408,7 +456,7 @@ token. Do not share this file with other programs.
    * - **session_file PATH**
      - The path of the session file.
    * - **audioquality Q**
-     - The audio quality requested from Tidal, e.g. ``LOW``, ``HIGH`` (320 kbit/s AAC) or ``LOSSLESS`` (FLAC, requires a session created with ``--pkce``). Tidal may choose a lower quality. The default is ``HIGH``.
+     - The audio quality requested from Tidal, e.g. ``LOW``, ``HIGH`` (320 kbit/s AAC), ``LOSSLESS`` (FLAC with CD quality) or ``HI_RES_LOSSLESS`` (FLAC with up to 24 bit / 192 kHz). The latter two require a session created with ``--pkce``. Tidal may choose a lower quality. The default is ``HIGH``.
 
 .. _decoder_plugins:
      

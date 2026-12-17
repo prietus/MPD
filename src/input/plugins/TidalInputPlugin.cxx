@@ -28,6 +28,12 @@ using std::string_view_literals::operator""sv;
 
 static TidalClient *tidal_client;
 
+TidalClient *
+GetTidalClient() noexcept
+{
+	return tidal_client;
+}
+
 static std::string
 MakePlaybackInfoPath(std::string_view track_id)
 {
@@ -143,6 +149,7 @@ static void
 FinishTidalInput() noexcept
 {
 	delete tidal_client;
+	tidal_client = nullptr;
 }
 
 /**

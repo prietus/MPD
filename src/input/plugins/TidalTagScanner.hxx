@@ -4,20 +4,23 @@
 #pragma once
 
 #include "TidalRequest.hxx"
+#include "event/InjectEvent.hxx"
 #include "input/RemoteTagScanner.hxx"
+#include "tag/Tag.hxx"
 
-struct Tag;
-
-/**
- * Throws on error.
- */
-Tag
-ParseTidalTrack(std::string_view json);
+#include <optional>
 
 class TidalTagScanner final
 	: public RemoteTagScanner, TidalApiHandler
 {
 	TidalRequest request;
+
+	/**
+	 * Delivers the #cached_tag.
+	 */
+	InjectEvent defer_cached;
+
+	std::optional<Tag> cached_tag;
 
 	RemoteTagHandler &handler;
 
@@ -28,10 +31,16 @@ public:
 
 	/* virtual methods from RemoteTagScanner */
 	void Start() noexcept override {
-		request.Start();
+		if (cached_tag)
+			defer_cached.Schedule();
+		else
+			request.Start();
 	}
 
 private:
+	/* InjectEvent callback */
+	void OnDeferredCached() noexcept;
+
 	/* virtual methods from TidalApiHandler */
 	void OnTidalApiSuccess(std::string_view json) override;
 	void OnTidalApiError(std::exception_ptr error) noexcept override;

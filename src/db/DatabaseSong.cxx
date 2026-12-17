@@ -16,7 +16,11 @@ DetachedSong
 DatabaseDetachSong(const Storage *storage, const LightSong &song) noexcept
 {
 	DetachedSong detached(song);
-	assert(detached.IsInDatabase());
+
+	if (!detached.IsInDatabase())
+		/* some database plugins (e.g. "tidal") provide songs
+		   with absolute URIs */
+		return detached;
 
 	if (storage != nullptr) {
 		if (!detached.HasRealURI()) {

@@ -14,6 +14,10 @@ public:
 	UriSongFilter(StringFilter &&_filter) noexcept
 		:filter(std::move(_filter)) {}
 
+	const StringFilter &GetFilter() const noexcept {
+		return filter;
+	}
+
 	const auto &GetValue() const noexcept {
 		return filter.GetValue();
 	}

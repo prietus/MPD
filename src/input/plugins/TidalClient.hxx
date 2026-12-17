@@ -5,6 +5,7 @@
 
 #include "TidalRefreshRequest.hxx"
 #include "TidalSession.hxx"
+#include "TidalTagCache.hxx"
 #include "lib/curl/Init.hxx"
 #include "thread/Mutex.hxx"
 #include "event/InjectEvent.hxx"
@@ -68,6 +69,8 @@ class TidalClient final : TidalRefreshHandler {
 
 	IntrusiveList<TidalSessionHandler> handlers;
 
+	TidalTagCache tag_cache;
+
 public:
 	TidalClient(EventLoop &event_loop,
 		    std::string_view _base_url, std::string_view _auth_url,
@@ -82,6 +85,10 @@ public:
 
 	CurlGlobal &GetCurl() noexcept {
 		return *curl;
+	}
+
+	TidalTagCache &GetTagCache() noexcept {
+		return tag_cache;
 	}
 
 	const std::string &GetBaseUrl() const noexcept {

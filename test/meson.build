@@ -400,6 +400,25 @@ if enable_tidal
       dependencies: [
         input_glue_dep,
         fs_dep,
+        nlohmann_json_dep,
+        gtest_dep,
+      ],
+    ),
+    protocol: 'gtest',
+  )
+endif
+
+if enable_tidal and enable_database
+  test(
+    'TestTidalDatabase',
+    executable(
+      'TestTidalDatabase',
+      'TestTidalDatabase.cxx',
+      include_directories: inc,
+      dependencies: [
+        db_plugins_dep,
+        song_dep,
+        icu_dep,
         gtest_dep,
       ],
     ),

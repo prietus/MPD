@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright The Music Player Daemon Project
+
+#pragma once
+
+#include <string>
+#include <string_view>
+
+struct LightSong;
+class SongFilter;
+class StringFilter;
+
+/**
+ * Extract the track id from a "tidal://track/ID" URI.
+ *
+ * @return the id or an empty string if the URI is malformed
+ */
+[[gnu::pure]]
+std::string_view
+ParseTidalTrackUri(std::string_view uri) noexcept;
+
+/**
+ * The parts of a #SongFilter which can be translated to requests to
+ * the Tidal API.  It may describe more songs than the filter does;
+ * use MatchTidalSong() to check each one.
+ *
+ * The pointers refer to the #SongFilter.
+ */
+struct TidalQuery {
+	/**
+	 * Find a specific track.
+	 */
+	std::string_view track_id;
+
+	/**
+	 * Match the exact artist name.
+	 */
+	const StringFilter *artist = nullptr;
+
+	/**
+	 * Match the album title.
+	 */
+	const StringFilter *album = nullptr;
+
+	/**
+	 * Does the filter look for a song title (or for any tag)?
+	 */
+	bool has_title = false;
+
+	/**
+	 * A text for Tidal's full text search.
+	 */
+	std::string text;
+
+	explicit TidalQuery(const SongFilter &filter) noexcept;
+};
+
+/**
+ * Like SongFilter::Match(), but adapted to this plugin:
+ *
+ * - "base" is ignored, because song URIs are not inside the directory
+ *   which contains them (the caller is responsible for that)
+ *
+ * - "any contains" looks for all words individually, e.g. "eagles
+ *   hotel" matches even though one is the artist and the other one is
+ *   in the title
+ */
+[[gnu::pure]]
+bool
+MatchTidalSong(const SongFilter *filter, const LightSong &song) noexcept;

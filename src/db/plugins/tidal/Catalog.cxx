@@ -1,0 +1,470 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright The Music Player Daemon Project
+
+#include "Catalog.hxx"
+#include "input/plugins/TidalClient.hxx"
+#include "input/plugins/TidalFetch.hxx"
+#include "input/plugins/TidalInputPlugin.hxx"
+#include "input/plugins/TidalTrack.hxx"
+#include "lib/curl/Form.hxx"
+#include "util/ByteSizes.hxx"
+#include "util/Domain.hxx"
+#include "util/Exception.hxx"
+#include "Log.hxx"
+
+#include <fmt/format.h>
+#include <nlohmann/json.hpp>
+
+#include <cassert>
+#include <stdexcept>
+
+using std::string_view_literals::operator""sv;
+
+static constexpr Domain tidal_db_domain("tidal_db");
+
+/**
+ * The server does not allow larger pages for lists of playlists.
+ */
+static constexpr std::size_t PLAYLISTS_PAGE_SIZE = 50;
+
+/**
+ * "Various Artists" has many thousands of albums.
+ */
+static constexpr std::size_t MAX_ARTIST_ALBUMS = 500;
+
+static constexpr std::size_t MAX_CACHE_SIZE = 64_MiB;
+
+static constexpr std::chrono::seconds TIMEOUT{20};
+
+/**
+ * The user's collection and search results may change any time, but
+ * albums do not.
+ */
+static constexpr std::chrono::minutes SHORT_EXPIRY{10};
+static constexpr std::chrono::hours LONG_EXPIRY{24};
+
+static TidalClient &
+GetClient()
+{
+	auto *client = GetTidalClient();
+	if (client == nullptr)
+		throw std::runtime_error{"The Tidal input plugin is not configured"};
+
+	return *client;
+}
+
+[[gnu::pure]]
+static std::string_view
+GetString(const nlohmann::json &j, std::string_view name) noexcept
+{
+	const auto i = j.find(name);
+	return i != j.end() && i->is_string()
+		? i->get<std::string_view>()
+		: std::string_view{};
+}
+
+static std::string
+GetId(const nlohmann::json &j)
+{
+	return fmt::format_int{j.at("id"sv).get<uint_least64_t>()}.str();
+}
+
+[[gnu::pure]]
+static bool
+IsStreamable(const nlohmann::json &j) noexcept
+{
+	for (const auto name : {"streamReady"sv, "allowStreaming"sv})
+		if (const auto i = j.find(name);
+		    i != j.end() && i->is_boolean() && !i->get<bool>())
+			return false;
+
+	return true;
+}
+
+static TidalArtist
+ParseArtist(const nlohmann::json &j)
+{
+	return {GetId(j), std::string{GetString(j, "name"sv)}};
+}
+
+static TidalAlbum
+ParseAlbum(const nlohmann::json &j)
+{
+	TidalAlbum album;
+	album.id = GetId(j);
+	album.title = GetString(j, "title"sv);
+	album.date = GetString(j, "releaseDate"sv);
+
+	if (const auto i = j.find("artist"sv); i != j.end() && i->is_object())
+		album.artist = ParseArtist(*i);
+	else if (const auto a = j.find("artists"sv);
+		 a != j.end() && a->is_array() && !a->empty())
+		album.artist = ParseArtist(a->front());
+
+	if (const auto i = j.find("mediaMetadata"sv); i != j.end() && i->is_object())
+		if (const auto t = i->find("tags"sv); t != i->end() && t->is_array())
+			for (const auto &tag : *t)
+				if (tag == "HIRES_LOSSLESS")
+					album.hires = true;
+
+	return album;
+}
+
+static TidalTrack
+ParseTrack(const nlohmann::json &j, const TidalAlbum *album=nullptr)
+{
+	const auto id = GetId(j);
+
+	auto tag = album != nullptr
+		? ParseTidalTrack(j, album->artist.name, album->date)
+		: ParseTidalTrack(j);
+
+	/* when this track gets added to the queue, its tags are
+	   already known */
+	GetClient().GetTagCache().Put(id, tag);
+
+	return {fmt::format("tidal://track/{}"sv, id), std::move(tag)};
+}
+
+/**
+ * Items in the user's collection are wrapped in another object.
+ */
+static const nlohmann::json &
+Unwrap(const nlohmann::json &j, std::string_view name) noexcept
+{
+	const auto i = j.find(name);
+	return i != j.end() && i->is_object() ? *i : j;
+}
+
+/**
+ * Convert a list of JSON objects, skipping malformed ones.
+ */
+template<typename F>
+static auto
+ParseItems(std::span<const nlohmann::json> items, F &&f)
+{
+	std::vector<decltype(f(items.front()))> result;
+	result.reserve(items.size());
+
+	for (const auto &i : items) {
+		try {
+			result.emplace_back(f(i));
+		} catch (const nlohmann::json::exception &) {
+			LogError(std::current_exception(),
+				 "Malformed item from Tidal");
+		}
+	}
+
+	return result;
+}
+
+static std::vector<TidalAlbum>
+ParseAlbums(std::span<const nlohmann::json> items)
+{
+	return ParseItems(items, [](const auto &i){
+		return ParseAlbum(Unwrap(i, "item"sv));
+	});
+}
+
+static std::vector<TidalArtist>
+ParseArtists(std::span<const nlohmann::json> items)
+{
+	return ParseItems(items, [](const auto &i){
+		return ParseArtist(Unwrap(i, "item"sv));
+	});
+}
+
+static std::vector<TidalTrack>
+ParseTracks(std::span<const nlohmann::json> items,
+	    const TidalAlbum *album=nullptr)
+{
+	std::vector<nlohmann::json> streamable;
+	for (const auto &i : items)
+		if (const auto &j = Unwrap(i, "item"sv); IsStreamable(j))
+			streamable.push_back(j);
+
+	return ParseItems(streamable, [album](const auto &i){
+		return ParseTrack(i, album);
+	});
+}
+
+/**
+ * Parse a response and check its basic structure.
+ *
+ * Throws on error.
+ */
+static nlohmann::json
+ParseResponse(std::string_view s)
+{
+	auto j = nlohmann::json::parse(s);
+	if (!j.is_object())
+		throw std::runtime_error{"Malformed response from Tidal"};
+
+	if (const auto i = j.find("items"sv); i != j.end() && !i->is_array())
+		throw std::runtime_error{"Malformed response from Tidal"};
+
+	return j;
+}
+
+/**
+ * Determine the total number of items in a list which may be larger
+ * than this page.
+ */
+[[gnu::pure]]
+static std::size_t
+GetTotal(const nlohmann::json &j) noexcept
+{
+	const auto i = j.find("totalNumberOfItems"sv);
+	return i != j.end() && i->is_number_unsigned()
+		? i->get<std::size_t>()
+		: 0;
+}
+
+static std::span<const nlohmann::json>
+GetItems(const nlohmann::json &j)
+{
+	return j.at("items"sv).get_ref<const nlohmann::json::array_t &>();
+}
+
+std::vector<nlohmann::json>
+TidalCatalog::Load(std::span<const std::string> paths)
+{
+	const auto now = std::chrono::steady_clock::now();
+
+	std::vector<nlohmann::json> result(paths.size());
+	std::vector<std::string> missing;
+	std::vector<std::size_t> missing_index;
+
+	for (std::size_t i = 0; i < paths.size(); ++i) {
+		if (const auto c = cache.find(paths[i]);
+		    c != cache.end() && now < c->second.expires)
+			result[i] = nlohmann::json::parse(c->second.json);
+		else {
+			missing.push_back(paths[i]);
+			missing_index.push_back(i);
+		}
+	}
+
+	if (missing.empty())
+		return result;
+
+	auto responses = TidalFetch(GetClient(), missing, TIMEOUT);
+
+	std::exception_ptr error;
+	std::size_t n_errors = 0;
+
+	for (std::size_t i = 0; i < missing.size(); ++i) {
+		auto &response = responses[i];
+
+		try {
+			if (response.error)
+				std::rethrow_exception(response.error);
+
+			result[missing_index[i]] = ParseResponse(response.json);
+		} catch (...) {
+			error = std::current_exception();
+			++n_errors;
+			continue;
+		}
+
+		if (cache_size + response.json.size() > MAX_CACHE_SIZE)
+			Clear();
+
+		const bool is_volatile = missing[i].starts_with("/users/"sv) ||
+			missing[i].starts_with("/playlists/"sv) ||
+			missing[i].starts_with("/search/"sv);
+
+		auto &item = cache[missing[i]];
+		cache_size -= item.json.size();
+		item.json = std::move(response.json);
+		item.expires = now + (is_volatile
+				      ? std::chrono::steady_clock::duration{SHORT_EXPIRY}
+				      : std::chrono::steady_clock::duration{LONG_EXPIRY});
+		cache_size += item.json.size();
+	}
+
+	if (n_errors == paths.size())
+		std::rethrow_exception(error);
+
+	if (n_errors > 0)
+		FmtWarning(tidal_db_domain, "{} of {} requests have failed: {}",
+			   n_errors, paths.size(),
+			   GetFullMessage(error));
+
+	return result;
+}
+
+nlohmann::json
+TidalCatalog::Load(std::string path)
+{
+	return std::move(Load(std::span<const std::string>{&path, 1}).front());
+}
+
+std::vector<nlohmann::json>
+TidalCatalog::LoadItems(std::string_view path, std::size_t max_items,
+			std::size_t page_size)
+{
+	const char separator = path.find('?') == path.npos ? '?' : '&';
+	const auto make_path = [path, separator, page_size](std::size_t offset){
+		return fmt::format("{}{}limit={}&offset={}"sv,
+				   path, separator, page_size, offset);
+	};
+
+	const auto first = Load(make_path(0));
+	const auto first_items = GetItems(first);
+	std::vector<nlohmann::json> result{first_items.begin(), first_items.end()};
+
+	const std::size_t total = std::min(GetTotal(first), max_items);
+
+	std::vector<std::string> paths;
+	for (std::size_t offset = page_size; offset < total; offset += page_size)
+		paths.emplace_back(make_path(offset));
+
+	if (!paths.empty())
+		for (const auto &page : Load(paths))
+			if (!page.is_null())
+				for (const auto &i : GetItems(page))
+					result.push_back(i);
+
+	return result;
+}
+
+std::string
+TidalCatalog::GetUserPath(std::string_view suffix)
+{
+	const auto session = Load("/sessions");
+	return fmt::format("/users/{}{}"sv,
+			   session.at("userId"sv).get<uint_least64_t>(), suffix);
+}
+
+std::vector<TidalAlbum>
+TidalCatalog::GetFavoriteAlbums()
+{
+	return ParseAlbums(LoadItems(GetUserPath("/favorites/albums"sv)));
+}
+
+std::vector<TidalArtist>
+TidalCatalog::GetFavoriteArtists()
+{
+	return ParseArtists(LoadItems(GetUserPath("/favorites/artists"sv)));
+}
+
+std::vector<TidalPlaylist>
+TidalCatalog::GetPlaylists()
+{
+	return ParseItems(LoadItems(GetUserPath("/playlistsAndFavoritePlaylists"sv),
+				    MAX_ITEMS, PLAYLISTS_PAGE_SIZE),
+			  [](const auto &i){
+		const auto &j = Unwrap(i, "playlist"sv);
+		return TidalPlaylist{
+			j.at("uuid"sv).template get<std::string>(),
+			std::string{GetString(j, "title"sv)},
+		};
+	});
+}
+
+std::vector<TidalTrack>
+TidalCatalog::GetFavoriteTracks()
+{
+	return ParseTracks(LoadItems(GetUserPath("/favorites/tracks"sv)));
+}
+
+std::vector<TidalAlbum>
+TidalCatalog::GetArtistAlbums(std::string_view artist_id)
+{
+	return ParseAlbums(LoadItems(fmt::format("/artists/{}/albums"sv, artist_id),
+				     MAX_ARTIST_ALBUMS));
+}
+
+std::vector<TidalAlbum>
+TidalCatalog::GetArtistSingles(std::string_view artist_id)
+{
+	return ParseAlbums(LoadItems(fmt::format("/artists/{}/albums?filter=EPSANDSINGLES"sv,
+						 artist_id),
+				     MAX_ARTIST_ALBUMS));
+}
+
+std::vector<TidalTrack>
+TidalCatalog::GetArtistTopTracks(std::string_view artist_id)
+{
+	const auto j = Load(fmt::format("/artists/{}/toptracks?limit=50"sv, artist_id));
+	return ParseTracks(GetItems(j));
+}
+
+std::vector<TidalTrack>
+TidalCatalog::GetPlaylistTracks(std::string_view playlist_id)
+{
+	return ParseTracks(LoadItems(fmt::format("/playlists/{}/tracks"sv, playlist_id)));
+}
+
+std::vector<TidalTrack>
+TidalCatalog::GetAlbumTracks(std::span<const TidalAlbum> albums)
+{
+	if (albums.empty())
+		return {};
+
+	std::vector<std::string> paths;
+	paths.reserve(albums.size());
+	for (const auto &i : albums)
+		/* must be the same path as in LoadItems() to share
+		   the cache */
+		paths.emplace_back(fmt::format("/albums/{}/tracks?limit={}&offset=0"sv,
+					       i.id, PAGE_SIZE));
+
+	const auto pages = Load(paths);
+
+	std::vector<TidalTrack> result;
+	for (std::size_t i = 0; i < albums.size(); ++i) {
+		if (pages[i].is_null())
+			continue;
+
+		/* only very few albums have more than one page */
+		auto tracks = GetTotal(pages[i]) > PAGE_SIZE
+			? ParseTracks(LoadItems(fmt::format("/albums/{}/tracks"sv,
+							    albums[i].id)),
+				      &albums[i])
+			: ParseTracks(GetItems(pages[i]), &albums[i]);
+
+		for (auto &track : tracks)
+			result.emplace_back(std::move(track));
+	}
+
+	return result;
+}
+
+static std::string
+MakeSearchPath(std::string_view type, std::string_view query, unsigned limit)
+{
+	return fmt::format("/search/{}?{}&limit={}"sv, type,
+			   EncodeForm({{"query", std::string{query}}}), limit);
+}
+
+std::vector<TidalArtist>
+TidalCatalog::SearchArtists(std::string_view query)
+{
+	const auto j = Load(MakeSearchPath("artists"sv, query, 20));
+	return ParseArtists(GetItems(j));
+}
+
+std::vector<TidalAlbum>
+TidalCatalog::SearchAlbums(std::string_view query)
+{
+	const auto j = Load(MakeSearchPath("albums"sv, query, 50));
+	return ParseAlbums(GetItems(j));
+}
+
+std::vector<TidalTrack>
+TidalCatalog::SearchTracks(std::string_view query)
+{
+	const auto j = Load(MakeSearchPath("tracks"sv, query, 300));
+	return ParseTracks(GetItems(j));
+}
+
+TidalTrack
+TidalCatalog::GetTrack(std::string_view track_id)
+{
+	if (auto tag = GetClient().GetTagCache().Get(track_id))
+		return {fmt::format("tidal://track/{}"sv, track_id), std::move(*tag)};
+
+	return ParseTrack(Load(fmt::format("/tracks/{}"sv, track_id)));
+}

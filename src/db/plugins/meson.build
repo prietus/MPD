@@ -24,6 +24,17 @@ if upnp_dep.found()
   ]
 endif
 
+tidal_db_deps = []
+if enable_tidal
+  db_plugins_sources += [
+    'tidal/Catalog.cxx',
+    'tidal/Names.cxx',
+    'tidal/Query.cxx',
+    'tidal/TidalDatabasePlugin.cxx',
+  ]
+  tidal_db_deps += [input_glue_dep, curl_dep, nlohmann_json_dep, song_dep]
+endif
+
 libmpdclient_dep = dependency('libmpdclient', version: '>= 2.15', required: get_option('libmpdclient'))
 conf.set('ENABLE_LIBMPDCLIENT', libmpdclient_dep.found())
 if libmpdclient_dep.found()
@@ -36,6 +47,7 @@ db_plugins = static_library(
   include_directories: inc,
   dependencies: [
     upnp_dep,
+    tidal_db_deps,
     pcre_dep,
     libmpdclient_dep,
     log_dep,
@@ -48,6 +60,7 @@ db_plugins_dep = declare_dependency(
   link_with: db_plugins,
   dependencies: [
     db_api_dep,
+    tidal_db_deps,
     storage_api_dep,
     config_dep,
   ],
