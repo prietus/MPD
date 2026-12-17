@@ -82,3 +82,10 @@ CheckTidalImageResponse(const Curl::StringResponse &response)
 	if (i == response.headers.end() || !i->second.starts_with("image/"sv))
 		throw std::runtime_error{"Not an image from Tidal"};
 }
+
+void
+CheckTidalWriteResponse(const Curl::StringResponse &response)
+{
+	if (response.status < 200 || response.status >= 300)
+		ThrowTidalError(response);
+}

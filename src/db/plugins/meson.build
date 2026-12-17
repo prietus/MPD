@@ -31,6 +31,9 @@ if enable_tidal
     'tidal/Catalog.cxx',
     'tidal/Names.cxx',
     'tidal/PendingFetch.cxx',
+    'tidal/PlaylistEdit.cxx',
+    'tidal/Playlists.cxx',
+    'tidal/PlaylistWrite.cxx',
     'tidal/Query.cxx',
     'tidal/TidalDatabasePlugin.cxx',
   ]

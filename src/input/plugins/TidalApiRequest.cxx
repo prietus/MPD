@@ -26,6 +26,7 @@ MakeUrl(const TidalClient &client, std::string_view path)
 
 TidalApiRequest::TidalApiRequest(TidalClient &client,
 				 const TidalSession &session,
+				 const TidalRequestSpec &spec,
 				 std::string_view path,
 				 TidalApiHandler &_handler)
 	:StringResponseHandler(tidal_string_options),
@@ -33,7 +34,8 @@ TidalApiRequest::TidalApiRequest(TidalClient &client,
 		 MakeUrl(client, path).c_str(),
 		 *this),
 	 handler(_handler),
-	 is_image(IsImagePath(path)),
+	 is_image(IsImagePath(path)), is_write(spec.method != nullptr),
+	 body(spec.body),
 	 access_token(session.access_token)
 {
 	if (is_image)
@@ -41,6 +43,16 @@ TidalApiRequest::TidalApiRequest(TidalClient &client,
 
 	request_headers.Append(fmt::format("Authorization: Bearer {}"sv,
 					   access_token).c_str());
+
+	if (!spec.if_none_match.empty())
+		request_headers.Append(fmt::format("If-None-Match: {}"sv,
+						   spec.if_none_match).c_str());
+
+	if (is_write) {
+		auto &easy = request.GetEasy();
+		easy.SetRequestBody(std::string_view{body});
+		easy.SetOption(CURLOPT_CUSTOMREQUEST, spec.method);
+	}
 
 	request.GetEasy().SetRequestHeaders(request_headers.Get());
 }
@@ -51,8 +63,13 @@ TidalApiRequest::OnEnd()
 	const auto &r = GetResponse();
 	if (is_image)
 		CheckTidalImageResponse(r);
+	else if (is_write)
+		CheckTidalWriteResponse(r);
 	else
 		CheckTidalResponse(r);
+
+	if (const auto i = r.headers.find("etag"); i != r.headers.end())
+		handler.OnTidalApiEtag(i->second);
 
 	handler.OnTidalApiSuccess(r.body);
 }

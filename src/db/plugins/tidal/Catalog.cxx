@@ -336,14 +336,20 @@ TidalCatalog::Load(std::string path)
 	return std::move(Load(std::span<const std::string>{&path, 1}).front());
 }
 
+static std::string
+MakePagePath(std::string_view path, std::size_t page_size, std::size_t offset)
+{
+	const char separator = path.find('?') == path.npos ? '?' : '&';
+	return fmt::format("{}{}limit={}&offset={}"sv,
+			   path, separator, page_size, offset);
+}
+
 std::vector<nlohmann::json>
 TidalCatalog::LoadItems(std::string_view path, std::size_t max_items,
 			std::size_t page_size)
 {
-	const char separator = path.find('?') == path.npos ? '?' : '&';
-	const auto make_path = [path, separator, page_size](std::size_t offset){
-		return fmt::format("{}{}limit={}&offset={}"sv,
-				   path, separator, page_size, offset);
+	const auto make_path = [path, page_size](std::size_t offset){
+		return MakePagePath(path, page_size, offset);
 	};
 
 	const auto first = Load(make_path(0));
@@ -395,6 +401,7 @@ TidalCatalog::GetPlaylists()
 		return TidalPlaylist{
 			j.at("uuid"sv).template get<std::string>(),
 			std::string{GetString(j, "title"sv)},
+			GetString(i, "type"sv) == "USER_CREATED"sv,
 		};
 	});
 }
@@ -522,10 +529,66 @@ TidalCatalog::GetNewReleases()
 	return ParseAlbums(GetFeedItems(Load(std::string{FEED_PATH}), "album"sv));
 }
 
+static std::string
+MakePlaylistItemsPath(std::string_view playlist_id)
+{
+	return fmt::format("/playlists/{}/items"sv, playlist_id);
+}
+
 std::vector<TidalTrack>
 TidalCatalog::GetPlaylistTracks(std::string_view playlist_id)
 {
-	return ParseTracks(LoadItems(fmt::format("/playlists/{}/tracks"sv, playlist_id)));
+	return ParseTracks(LoadItems(MakePlaylistItemsPath(playlist_id)));
+}
+
+TidalPlaylistContents
+TidalCatalog::GetPlaylistContents(std::string_view playlist_id)
+{
+	const auto path = MakePlaylistItemsPath(playlist_id);
+	const auto items = LoadItems(path);
+
+	TidalPlaylistContents result;
+
+	/* modifying the wrong version of a playlist would damage it,
+	   therefore check whether all pages are there and whether they
+	   belong to the same version */
+
+	const auto now = std::chrono::steady_clock::now();
+	std::size_t total = 0;
+	for (std::size_t offset = 0; offset == 0 || offset < total; offset += PAGE_SIZE) {
+		const auto *page = cache->Find(MakePagePath(path, PAGE_SIZE, offset), now);
+		if (page == nullptr || page->error || page->etag.empty())
+			throw std::runtime_error{"Failed to load the Tidal playlist"};
+
+		if (offset == 0) {
+			total = GetTotal(ParseResponse(page->body));
+			result.etag = page->etag;
+		} else if (page->etag != result.etag &&
+			   /* see TidalPlaylistWrite::OnStep() */
+			   !(cache->IsOwnVersion(playlist_id, page->etag) &&
+			     cache->IsOwnVersion(playlist_id, result.etag))) {
+			cache->Forget(fmt::format("/playlists/{}"sv, playlist_id));
+			throw std::runtime_error{"The Tidal playlist was modified meanwhile; please try again"};
+		}
+	}
+
+	if (items.size() != total)
+		throw std::runtime_error{"Failed to load the Tidal playlist"};
+
+	result.items.reserve(items.size());
+	for (const auto &i : items) {
+		const auto &j = Unwrap(i, "item"sv);
+		result.items.push_back({GetId(j), IsVisibleTrack(i, j)});
+	}
+
+	return result;
+}
+
+std::string
+TidalCatalog::GetPlaylistDescription(std::string_view playlist_id)
+{
+	const auto j = Load(fmt::format("/playlists/{}"sv, playlist_id));
+	return std::string{GetString(j, "description"sv)};
 }
 
 std::vector<TidalTrack>

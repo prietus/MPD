@@ -5,6 +5,7 @@
 #include "Catalog.hxx"
 #include "Glue.hxx"
 #include "Names.hxx"
+#include "Playlists.hxx"
 #include "Query.hxx"
 #include "db/DatabaseError.hxx"
 #include "db/DatabaseListener.hxx"
@@ -870,4 +871,18 @@ std::string_view
 ReadTidalCover(std::string_view uri)
 {
 	return global_tidal_database->GetCatalog().GetCover(ParseTidalTrackUri(uri));
+}
+
+TidalCatalog *
+GetTidalCatalog() noexcept
+{
+	return global_tidal_database != nullptr
+		? &global_tidal_database->GetCatalog()
+		: nullptr;
+}
+
+bool
+IsTidalPlaylist(std::string_view name) noexcept
+{
+	return global_tidal_database != nullptr && IsTidalPlaylistName(name);
 }

@@ -6,6 +6,7 @@
 #include "Partition.hxx"
 #include "Instance.hxx"
 #include "BackgroundCommand.hxx"
+#include "PendingEdit.hxx"
 #include "protocol/IdleFlags.hxx"
 #include "config.h"
 
@@ -47,6 +48,20 @@ Client::TakeFinishedBackgroundCommand() noexcept
 }
 
 void
+Client::SetPendingEdit(std::unique_ptr<PendingEdit> &&_edit) noexcept
+{
+	assert(!pending_edit);
+
+	pending_edit = std::move(_edit);
+}
+
+std::unique_ptr<PendingEdit>
+Client::TakePendingEdit() noexcept
+{
+	return std::move(pending_edit);
+}
+
+void
 Client::OnBackgroundCommandFinished(CommandResult result) noexcept
 {
 	assert(!background_command);
@@ -58,15 +73,18 @@ Client::OnBackgroundCommandFinished(CommandResult result) noexcept
 
 	if (result != CommandResult::OK) {
 		suspended_list.reset();
+		pending_edit.reset();
 	} else if (suspended_list) {
 		auto progress = std::move(*suspended_list);
 		suspended_list.reset();
 
-		if (progress.list_ok)
+		if (progress.list_ok && !progress.committing)
 			Write("list_OK\n");
+		progress.committing = false;
 
 		result = ProcessCommandList(std::move(progress));
-	}
+	} else
+		result = CommitPendingEdit(0);
 
 	if (result == CommandResult::BACKGROUND)
 		return;

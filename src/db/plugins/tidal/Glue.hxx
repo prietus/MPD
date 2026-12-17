@@ -5,6 +5,8 @@
 
 #include <string_view>
 
+class TidalCatalog;
+
 /**
  * Functions for command handlers which need features of Tidal that are
  * not part of the #Database interface.  They refer to the "tidal"
@@ -14,6 +16,21 @@
  * #OperationPending instead of blocking if #ScopeAllowPending allows
  * it.
  */
+
+/**
+ * @return nullptr if the "tidal" database is not enabled
+ */
+[[gnu::pure]]
+TidalCatalog *
+GetTidalCatalog() noexcept;
+
+/**
+ * Is this the name of a stored playlist which is managed by Tidal, and
+ * is the "tidal" database enabled?
+ */
+[[gnu::pure]]
+bool
+IsTidalPlaylist(std::string_view name) noexcept;
 
 /**
  * Is this the URI of a Tidal track, and is the "tidal" database

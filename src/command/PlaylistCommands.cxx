@@ -4,12 +4,15 @@
 #include "PlaylistCommands.hxx"
 #include "PositionArg.hxx"
 #include "Request.hxx"
+#include "TidalPlaylistCommands.hxx"
 #include "Instance.hxx"
 #include "db/Features.hxx" // for ENABLE_DATABASE
 #include "db/Interface.hxx"
 #include "db/Selection.hxx"
 #include "db/DatabasePlaylist.hxx"
 #include "db/DatabaseSong.hxx"
+#include "db/plugins/tidal/Glue.hxx"
+#include "input/Features.h" // for ENABLE_TIDAL
 #include "PlaylistSave.hxx"
 #include "PlaylistFile.hxx"
 #include "PlaylistError.hxx"
@@ -30,7 +33,11 @@
 #include "util/Exception.hxx"
 #include "LocateUri.hxx"
 
+#include "Log.hxx"
+
 #include <fmt/format.h>
+
+#include <limits.h> // for UINT_MAX
 
 bool
 playlist_commands_available(const Instance &instance) noexcept
@@ -65,6 +72,11 @@ handle_save(Client &client, Request args, [[maybe_unused]] Response &r)
 		else
 			throw std::invalid_argument("Unrecognized save mode, expected one of 'create', 'append', 'replace'");
 	}
+
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+	if (IsTidalPlaylist(args.front()))
+		return TidalPlaylistSave(client, args.front(), mode);
+#endif
 
 	spl_save_playlist(client.GetInstance().GetStoredPlaylistsOrThrow(),
 			  args.front(), mode, client.GetPlaylist());
@@ -207,6 +219,11 @@ handle_rm([[maybe_unused]] Client &client, Request args, [[maybe_unused]] Respon
 {
 	const char *const name = args.front();
 
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+	if (IsTidalPlaylist(name))
+		return TidalPlaylistRemove(client, name);
+#endif
+
 	auto &instance = client.GetInstance();
 
 	spl_delete(instance.GetStoredPlaylistsOrThrow(), name);
@@ -221,6 +238,11 @@ handle_rename([[maybe_unused]] Client &client, Request args, [[maybe_unused]] Re
 	const char *const old_name = args[0];
 	const char *const new_name = args[1];
 
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+	if (IsTidalPlaylist(old_name) || IsTidalPlaylist(new_name))
+		return TidalPlaylistRename(client, old_name, new_name);
+#endif
+
 	spl_rename(client.GetInstance().GetStoredPlaylistsOrThrow(), old_name, new_name);
 	return CommandResult::OK;
 }
@@ -231,6 +253,11 @@ handle_playlistdelete([[maybe_unused]] Client &client,
 {
 	const char *const name = args[0];
 	const auto range = args.ParseRange(1);
+
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+	if (IsTidalPlaylist(name))
+		return TidalPlaylistDelete(client, name, range);
+#endif
 
 	PlaylistFileEditor editor{
 		client.GetInstance().GetStoredPlaylistsOrThrow(),
@@ -257,6 +284,11 @@ handle_playlistmove([[maybe_unused]] Client &client,
 
 	unsigned to = args.ParseUnsigned(2);
 
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+	if (IsTidalPlaylist(name) && from.IsWellFormed())
+		return TidalPlaylistMove(client, name, from, to);
+#endif
+
 	if (from.IsEmpty() || from.start == to)
 		/* this doesn't check whether the playlist exists, but
 		   what the hell.. */
@@ -278,6 +310,11 @@ handle_playlistclear([[maybe_unused]] Client &client,
 		     Request args, [[maybe_unused]] Response &r)
 {
 	const char *const name = args.front();
+
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+	if (IsTidalPlaylist(name))
+		return TidalPlaylistClear(client, name);
+#endif
 
 	spl_clear(client.GetInstance().GetStoredPlaylistsOrThrow(), name);
 	return CommandResult::OK;
@@ -330,6 +367,14 @@ handle_playlistadd(Client &client, Request args, [[maybe_unused]] Response &r)
 	const char *const playlist = args[0];
 	const char *const uri = args[1];
 
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+	if (IsTidalPlaylist(playlist))
+		return TidalPlaylistAdd(client, playlist, uri,
+					args.size() >= 3
+					? args.ParseUnsigned(2)
+					: UINT_MAX);
+#endif
+
 	if (args.size() >= 3)
 		return handle_playlistadd_position(client, playlist, uri,
 						   args.ParseUnsigned(2), r);
@@ -359,6 +404,19 @@ CommandResult
 handle_listplaylists(Client &client, [[maybe_unused]] Request args,
 		     Response &r)
 {
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+	/* this must be done first, because it may be suspended */
+	if (GetTidalCatalog() != nullptr) {
+		try {
+			PrintTidalPlaylists(r, client);
+		} catch (const std::exception &) {
+			/* don't hide the local playlists */
+			LogError(std::current_exception(),
+				 "Failed to load the list of Tidal playlists");
+		}
+	}
+#endif
+
 	print_spl_list(r, ListPlaylistFiles(client.GetInstance().GetStoredPlaylistsOrThrow()));
 	return CommandResult::OK;
 }

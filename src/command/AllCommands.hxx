@@ -19,4 +19,12 @@ CommandResult
 command_process(Client &client, unsigned num, char *line,
 		bool in_command_list) noexcept;
 
+/**
+ * Commit the client's #PendingEdit.
+ *
+ * @param num the index of the last command in the command list
+ */
+CommandResult
+command_commit_edit(Client &client, unsigned num) noexcept;
+
 #endif

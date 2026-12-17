@@ -4,6 +4,7 @@
 #include "MakeTag.hxx"
 #include "db/plugins/tidal/Catalog.hxx"
 #include "db/plugins/tidal/Names.hxx"
+#include "db/plugins/tidal/PlaylistEdit.hxx"
 #include "db/plugins/tidal/Query.hxx"
 #include "lib/icu/Init.hxx"
 #include "song/Filter.hxx"
@@ -13,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <random>
 
 using std::string_view_literals::operator""sv;
 
@@ -146,4 +148,141 @@ TEST_F(TidalDatabase, Match)
 
 	EXPECT_TRUE(match({"base", "Albums/Foo", "artist", "Eagles"}, false));
 	EXPECT_FALSE(match({"base", "Albums/Foo", "artist", "Other"}, false));
+}
+
+/**
+ * Simulates a playlist on the server.
+ */
+static std::vector<std::string>
+ApplyChanges(std::vector<std::string> list,
+	     const std::vector<TidalPlaylistChange> &changes)
+{
+	for (const auto &c : changes) {
+		switch (c.type) {
+		case TidalPlaylistChange::Type::REMOVE:
+			for (auto i = c.indices.rbegin(); i != c.indices.rend(); ++i)
+				list.erase(std::next(list.begin(), *i));
+			break;
+
+		case TidalPlaylistChange::Type::MOVE:
+			EXPECT_LT(c.position, c.indices.front());
+			EXPECT_LT(c.indices.back(), list.size());
+			std::rotate(std::next(list.begin(), c.position),
+				    std::next(list.begin(), c.indices.front()),
+				    std::next(list.begin(), c.indices.back() + 1));
+			break;
+
+		case TidalPlaylistChange::Type::INSERT:
+			EXPECT_LE(c.position, list.size());
+			list.insert(std::next(list.begin(), c.position),
+				    c.track_ids.begin(), c.track_ids.end());
+			break;
+		}
+	}
+
+	return list;
+}
+
+TEST_F(TidalDatabase, PlaylistEditCoalesce)
+{
+	/* "x" is not visible */
+	const std::vector<TidalPlaylistEdit::Item> items{
+		{"a", true}, {"x", false}, {"b", true}, {"c", true}, {"d", true},
+	};
+
+	{
+		TidalPlaylistEdit e{std::vector{items}};
+		EXPECT_EQ(e.size(), 4U);
+		EXPECT_TRUE(e.GetChanges(50).empty());
+
+		/* many commands, one request */
+		for (const std::string i : {"e", "f", "g"})
+			e.Append({&i, 1});
+		const auto c = e.GetChanges(50);
+		ASSERT_EQ(c.size(), 1U);
+		EXPECT_EQ(c.front().position, 5U);
+		EXPECT_EQ(c.front().track_ids, (std::vector<std::string>{"e", "f", "g"}));
+	}
+
+	{
+		TidalPlaylistEdit e{std::vector{items}};
+		e.Remove(3, 4);
+		e.Remove(1, 2);
+		const auto c = e.GetChanges(50);
+		ASSERT_EQ(c.size(), 1U);
+		EXPECT_EQ(c.front().indices, (std::vector<std::size_t>{2, 4}));
+	}
+
+	{
+		/* first to last */
+		TidalPlaylistEdit e{std::vector{items}};
+		e.Move(0, 1, 3);
+		EXPECT_EQ(e.GetChanges(50).size(), 1U);
+	}
+
+	{
+		TidalPlaylistEdit e{std::vector{items}};
+		EXPECT_THROW(e.Remove(4, 5), std::out_of_range);
+		EXPECT_THROW(e.Move(0, 1, 4), std::out_of_range);
+		EXPECT_THROW(e.Move(2, 1, 0), std::out_of_range);
+		EXPECT_THROW(e.Insert(5, {}), std::out_of_range);
+		e.Insert(4, {});
+		EXPECT_TRUE(e.GetChanges(50).empty());
+		e.Clear();
+		EXPECT_EQ(e.GetChanges(2).size(), 3U);
+	}
+}
+
+TEST_F(TidalDatabase, PlaylistEditRandom)
+{
+	std::mt19937 r{42};
+	const auto random = [&r](std::size_t n){ return std::size_t(r() % n); };
+
+	for (unsigned round = 0; round < 3000; ++round) {
+		std::vector<TidalPlaylistEdit::Item> items;
+		std::vector<std::string> server, client;
+		for (std::size_t i = 0, n = random(12); i < n; ++i) {
+			const bool visible = random(5) > 0;
+			items.push_back({std::to_string(i), visible});
+			server.push_back(std::to_string(i));
+			if (visible)
+				client.push_back(std::to_string(i));
+		}
+
+		const auto is_hidden = [items](const std::string &id){
+			return std::any_of(items.begin(), items.end(), [&id](const auto &i){
+				return i.track_id == id && !i.visible;
+			});
+		};
+
+		TidalPlaylistEdit e{std::move(items)};
+
+		for (std::size_t i = 0, n = random(8); i < n; ++i) {
+			const std::size_t a = random(client.size() + 1);
+			const std::size_t b = a + random(client.size() - a + 1);
+
+			if (random(3) == 0) {
+				const std::vector<std::string> ids{"n" + std::to_string(i), "m"};
+				e.Insert(a, ids);
+				client.insert(std::next(client.begin(), a), ids.begin(), ids.end());
+			} else if (random(2) == 0) {
+				e.Remove(a, b);
+				client.erase(std::next(client.begin(), a), std::next(client.begin(), b));
+			} else {
+				const std::size_t to = random(client.size() - (b - a) + 1);
+				e.Move(a, b, to);
+				const std::vector<std::string> tmp{std::next(client.begin(), a), std::next(client.begin(), b)};
+				client.erase(std::next(client.begin(), a), std::next(client.begin(), b));
+				client.insert(std::next(client.begin(), to), tmp.begin(), tmp.end());
+			}
+		}
+
+		EXPECT_EQ(e.size(), client.size());
+
+		auto result = ApplyChanges(server, e.GetChanges(1 + random(5)));
+		const std::size_t n_hidden = std::count_if(server.begin(), server.end(), is_hidden);
+		EXPECT_EQ(result.size(), client.size() + n_hidden);
+		std::erase_if(result, is_hidden);
+		EXPECT_EQ(result, client);
+	}
 }

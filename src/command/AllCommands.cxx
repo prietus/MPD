@@ -24,6 +24,7 @@
 #include "Partition.hxx"
 #include "Instance.hxx"
 #include "client/Client.hxx"
+#include "client/PendingEdit.hxx"
 #include "client/Response.hxx"
 #include "db/Features.hxx" // for ENABLE_DATABASE
 #include "util/Tokenizer.hxx"
@@ -441,6 +442,34 @@ command_process(Client &client, unsigned num, char *line,
 							args, r, num);
 
 		return cmd->handler(client, args, r);
+	} catch (...) {
+		PrintError(r, std::current_exception());
+		return CommandResult::ERROR;
+	}
+}
+
+static CommandResult
+handle_commit_edit(Client &client, Request, Response &)
+{
+	/* if this throws OperationPending, then the operation does
+	   everything, and this function will not be called again */
+	const auto edit = client.TakePendingEdit();
+	edit->Commit();
+	return CommandResult::OK;
+}
+
+CommandResult
+command_commit_edit(Client &client, unsigned num) noexcept
+{
+	const char *const name = client.GetPendingEdit()->GetCommandName();
+
+	Response r(client, num);
+	r.SetCommand(name);
+
+	try {
+		return SuspendedCommand::Invoke(client, name,
+						handle_commit_edit,
+						Request{std::span<const char *const>{}}, r, num);
 	} catch (...) {
 		PrintError(r, std::current_exception());
 		return CommandResult::ERROR;

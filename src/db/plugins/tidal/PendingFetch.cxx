@@ -5,12 +5,22 @@
 #include "Cache.hxx"
 #include "Limits.hxx"
 
+static std::vector<TidalRequestSpec>
+ToSpecs(const std::vector<std::string> &paths) noexcept
+{
+	std::vector<TidalRequestSpec> result;
+	result.reserve(paths.size());
+	for (const auto &i : paths)
+		result.emplace_back(std::string{i});
+	return result;
+}
+
 TidalPendingFetch::TidalPendingFetch(EventLoop &event_loop, TidalClient &client,
 				     std::shared_ptr<TidalResponseCache> _cache,
 				     std::vector<std::string> &&_paths) noexcept
 	:cache(std::move(_cache)),
 	 paths(std::move(_paths)),
-	 fetch(event_loop, client, std::vector{paths},
+	 fetch(event_loop, client, ToSpecs(paths),
 	       BIND_THIS_METHOD(OnFetchFinished))
 {
 }

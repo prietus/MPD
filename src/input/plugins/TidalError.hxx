@@ -49,6 +49,13 @@ void
 CheckTidalResponse(const Curl::StringResponse &response);
 
 /**
+ * Throw an exception if the response to a modification is not
+ * successful.  The response may be empty.
+ */
+void
+CheckTidalWriteResponse(const Curl::StringResponse &response);
+
+/**
  * Throw an exception if the response is not a successful JPEG or PNG
  * image.
  */

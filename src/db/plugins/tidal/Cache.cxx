@@ -4,6 +4,8 @@
 #include "Cache.hxx"
 #include "input/plugins/TidalFetch.hxx"
 
+#include <algorithm>
+
 using std::string_view_literals::operator""sv;
 
 /**
@@ -17,6 +19,8 @@ static constexpr std::chrono::hours LONG_EXPIRY{24};
  * This must be long enough for a suspended command to finish.
  */
 static constexpr std::chrono::seconds ERROR_EXPIRY{30};
+
+static constexpr std::size_t MAX_OWN_VERSIONS = 64;
 
 [[gnu::pure]]
 static std::chrono::steady_clock::duration
@@ -35,6 +39,39 @@ GetExpiry(std::string_view path, const TidalFetchResult &result) noexcept
 		return SHORT_EXPIRY;
 
 	return LONG_EXPIRY;
+}
+
+void
+TidalResponseCache::Forget(std::string_view prefix) noexcept
+{
+	for (auto i = map.lower_bound(prefix);
+	     i != map.end() && i->first.starts_with(prefix);) {
+		size -= i->second.body.size();
+		i = map.erase(i);
+	}
+}
+
+void
+TidalResponseCache::AddOwnVersion(std::string_view playlist_id,
+				  std::string_view etag) noexcept
+{
+	if (IsOwnVersion(playlist_id, etag))
+		return;
+
+	auto &versions = own_versions[std::string{playlist_id}];
+	versions.emplace_back(etag);
+	if (versions.size() > MAX_OWN_VERSIONS)
+		versions.pop_front();
+}
+
+bool
+TidalResponseCache::IsOwnVersion(std::string_view playlist_id,
+				 std::string_view etag) const noexcept
+{
+	const auto i = own_versions.find(playlist_id);
+	return i != own_versions.end() &&
+		std::find(i->second.begin(), i->second.end(),
+			  etag) != i->second.end();
 }
 
 const TidalResponseCache::Item *
@@ -59,6 +96,7 @@ TidalResponseCache::Put(const std::string &path, TidalFetchResult &&result,
 	auto &item = map[path];
 	size -= item.body.size();
 	item.body = std::move(result.json);
+	item.etag = std::move(result.etag);
 	item.error = std::move(result.error);
 	item.expires = expires;
 	size += item.body.size();

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "PlaylistEdit.hxx"
 #include "tag/Tag.hxx"
 
 #include <nlohmann/json_fwd.hpp>
@@ -44,11 +45,29 @@ struct TidalAlbum {
  */
 struct TidalPlaylist {
 	std::string id, title;
+
+	/**
+	 * Was this playlist created by the user, i.e. can it be
+	 * modified?
+	 */
+	bool own = false;
 };
 
 struct TidalTrack {
 	std::string uri;
 	Tag tag;
+};
+
+/**
+ * The contents of a playlist, with everything needed to modify it.
+ */
+struct TidalPlaylistContents {
+	/**
+	 * Identifies this version of the playlist.
+	 */
+	std::string etag;
+
+	std::vector<TidalPlaylistEdit::Item> items;
 };
 
 /**
@@ -126,6 +145,14 @@ public:
 	std::vector<TidalTrack> GetPlaylistTracks(std::string_view playlist_id);
 
 	/**
+	 * Like GetPlaylistTracks(), but includes invisible items.
+	 * Throws if the list is incomplete.
+	 */
+	TidalPlaylistContents GetPlaylistContents(std::string_view playlist_id);
+
+	std::string GetPlaylistDescription(std::string_view playlist_id);
+
+	/**
 	 * Returns the mixes which Tidal has generated for the user.
 	 */
 	std::vector<TidalPlaylist> GetMixes();
@@ -161,6 +188,19 @@ public:
 	 */
 	std::string_view GetCover(std::string_view track_id);
 
+	EventLoop &GetEventLoop() const noexcept {
+		return event_loop;
+	}
+
+	const std::shared_ptr<TidalResponseCache> &GetCache() const noexcept {
+		return cache;
+	}
+
+	/**
+	 * Build a path for the current user.
+	 */
+	std::string GetUserPath(std::string_view suffix);
+
 private:
 	std::string GetCoverId(std::string_view track_id);
 
@@ -188,6 +228,4 @@ private:
 	std::vector<nlohmann::json> LoadItems(std::string_view path,
 					      std::size_t max_items=MAX_ITEMS,
 					      std::size_t page_size=PAGE_SIZE);
-
-	std::string GetUserPath(std::string_view suffix);
 };

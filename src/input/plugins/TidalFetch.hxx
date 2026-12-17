@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "TidalApiRequest.hxx"
 #include "event/CoarseTimerEvent.hxx"
 #include "event/InjectEvent.hxx"
 #include "thread/Mutex.hxx"
@@ -25,6 +26,11 @@ struct TidalFetchResult {
 	 * JSON or an image, see #TidalApiRequest.
 	 */
 	std::string json;
+
+	/**
+	 * The "ETag" response header or empty if there is none.
+	 */
+	std::string etag;
 
 	std::exception_ptr error;
 
@@ -64,7 +70,7 @@ class TidalAsyncFetch final : TidalFetchHandler {
 
 	TidalClient &client;
 
-	const std::vector<std::string> paths;
+	const std::vector<TidalRequestSpec> specs;
 
 	const Callback callback;
 
@@ -96,7 +102,7 @@ public:
 	 * it is allowed to destroy this object
 	 */
 	TidalAsyncFetch(EventLoop &event_loop, TidalClient &_client,
-			std::vector<std::string> &&_paths,
+			std::vector<TidalRequestSpec> &&_specs,
 			Callback _callback) noexcept;
 
 	/**

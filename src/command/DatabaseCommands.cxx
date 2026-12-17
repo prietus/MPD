@@ -4,6 +4,7 @@
 #include "DatabaseCommands.hxx"
 #include "PositionArg.hxx"
 #include "Request.hxx"
+#include "TidalPlaylistCommands.hxx"
 #include "Partition.hxx"
 #include "Instance.hxx"
 #include "client/StringNormalization.hxx"
@@ -12,6 +13,8 @@
 #include "db/DatabasePrint.hxx"
 #include "db/Count.hxx"
 #include "db/Selection.hxx"
+#include "db/plugins/tidal/Glue.hxx"
+#include "input/Features.h" // for ENABLE_TIDAL
 #include "protocol/RangeArg.hxx"
 #include "client/Client.hxx"
 #include "client/Response.hxx"
@@ -215,6 +218,11 @@ handle_searchaddpl(Client &client, Request args, Response &)
 	SongFilter filter;
 	auto strip_diacritics = client.StringNormalizationEnabled(SN_STRIP_DIACRITICS);
 	const auto selection = ParseDatabaseSelection(args, true, strip_diacritics, filter);
+
+#ifdef ENABLE_TIDAL
+	if (IsTidalPlaylist(playlist))
+		return TidalPlaylistAdd(client, playlist, selection, position);
+#endif
 
 	const Database &db = client.GetDatabaseOrThrow();
 

@@ -36,6 +36,7 @@ struct playlist;
 class Database;
 class Storage;
 class BackgroundCommand;
+class PendingEdit;
 
 class Client final
 	: public IClient, FullyBufferedSocket
@@ -73,6 +74,12 @@ class Client final
 		unsigned next = 0;
 
 		const bool list_ok;
+
+		/**
+		 * Waiting for CommitPendingEdit() and not for a
+		 * command?
+		 */
+		bool committing = false;
 	};
 
 	/**
@@ -81,6 +88,11 @@ class Client final
 	 * finished.
 	 */
 	std::optional<CommandListProgress> suspended_list;
+
+	/**
+	 * Modifications which need to be committed.
+	 */
+	std::unique_ptr<PendingEdit> pending_edit;
 
 	/** is this client waiting for an "idle" response? */
 	bool idle_waiting = false;
@@ -285,6 +297,13 @@ public:
 	 */
 	void OnBackgroundCommandFinished(CommandResult result) noexcept;
 
+	PendingEdit *GetPendingEdit() const noexcept {
+		return pending_edit.get();
+	}
+
+	void SetPendingEdit(std::unique_ptr<PendingEdit> &&_edit) noexcept;
+	std::unique_ptr<PendingEdit> TakePendingEdit() noexcept;
+
 	enum class SubscribeResult {
 		/** success */
 		OK,
@@ -351,6 +370,12 @@ public:
 
 private:
 	CommandResult ProcessCommandList(CommandListProgress &&progress) noexcept;
+
+	/**
+	 * @param num the index of the last command in the command
+	 * list
+	 */
+	CommandResult CommitPendingEdit(unsigned num) noexcept;
 
 	/**
 	 * Handle a #CommandResult which affects the connection.

@@ -34,13 +34,25 @@ static constexpr std::array suspendable_commands{
 	"listall"sv,
 	"listallinfo"sv,
 	"listfiles"sv,
+	"listplaylist"sv,
+	"listplaylistinfo"sv,
+	"listplaylists"sv,
+	"load"sv,
 	"lsinfo"sv,
 	"playlistadd"sv,
+	"playlistclear"sv,
+	"playlistdelete"sv,
+	"playlistlength"sv,
+	"playlistmove"sv,
 	"readpicture"sv,
+	"rename"sv,
+	"rm"sv,
+	"save"sv,
 	"search"sv,
 	"searchadd"sv,
 	"searchaddpl"sv,
 	"searchcount"sv,
+	"searchplaylist"sv,
 };
 
 /**
@@ -50,6 +62,7 @@ static constexpr std::array queue_commands{
 	"add"sv,
 	"addid"sv,
 	"findadd"sv,
+	"load"sv,
 	"searchadd"sv,
 };
 
@@ -127,8 +140,10 @@ SuspendedCommand::OnOperationFinished() noexcept
 	CommandResult result;
 
 	try {
-		result = Invoke(client, name, handler, Request{argv}, response,
-				list_index, n_suspended);
+		result = operation->Finish()
+			? CommandResult::OK
+			: Invoke(client, name, handler, Request{argv}, response,
+				 list_index, n_suspended);
 	} catch (...) {
 		PrintError(response, std::current_exception());
 		result = CommandResult::ERROR;

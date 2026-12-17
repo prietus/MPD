@@ -37,7 +37,7 @@ TidalRequest::OnTidalSession() noexcept
 
 		TidalApiHandler &h = *this;
 		request = std::make_unique<TidalApiRequest>(client, session,
-							    MakeFullPath(path, session.country_code),
+							    spec, MakeFullPath(spec.path, session.country_code),
 							    h);
 		request->Start();
 	} catch (...) {

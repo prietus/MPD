@@ -33,6 +33,18 @@ public:
 	 * destroy this object
 	 */
 	virtual void Start(Callback callback) noexcept = 0;
+
+	/**
+	 * Called after the operation has finished.  Throws if it has
+	 * failed and repeating the function makes no sense.
+	 *
+	 * @return true if everything is done, i.e. the function which
+	 * has thrown #OperationPending must not be called again; this
+	 * is the case for operations which modify something
+	 */
+	virtual bool Finish() {
+		return false;
+	}
 };
 
 /**

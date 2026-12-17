@@ -133,6 +133,29 @@ are not blocked. The exception are commands which modify the queue
 inside a command list. Since loading all albums of an artist can take
 several seconds, the timeouts of clients may need to be increased.
 
+The user's playlists are also available as stored playlists; their
+names begin with ``Tidal:`` and a space. They can be modified with the
+usual commands (``playlistadd``, ``playlistdelete``, ``playlistmove``,
+``playlistclear``, ``save``, ``rename``), and new ones can be
+created. These commands modify the playlist in the user's Tidal
+account:
+
+- Only songs from Tidal can be added, and playlists of other users are
+  read-only.
+- Consecutive modifications of one playlist in a command list are sent
+  to Tidal together. If one of the commands fails, none of them is
+  applied.
+- If the playlist was modified by another program since it was loaded,
+  the command fails, because it may refer to the wrong songs. If that
+  happens while several modifications are being sent, some of them may
+  have been saved already.
+- ``rm`` only deletes empty playlists, because some clients implement
+  "overwrite" by deleting the old playlist first.
+
+The stored playlist ``Tidal Favorites`` contains the favorite tracks;
+adding or removing songs changes the user's favorites. It can not be
+reordered, cleared, renamed or deleted.
+
 Storage plugins
 ===============
 

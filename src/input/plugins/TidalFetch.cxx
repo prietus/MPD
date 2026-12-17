@@ -30,15 +30,19 @@ class TidalFetchItem final : TidalApiHandler {
 
 public:
 	TidalFetchItem(TidalFetchHandler &_handler, TidalClient &client,
-		       std::string &&path, TidalFetchResult &_result) noexcept
+		       TidalRequestSpec &&spec, TidalFetchResult &_result) noexcept
 		:handler(_handler), result(_result),
-		 request(client, std::move(path), *this)
+		 request(client, std::move(spec), *this)
 	{
 		request.Start();
 	}
 
 private:
 	/* virtual methods from TidalApiHandler */
+	void OnTidalApiEtag(std::string_view etag) noexcept override {
+		result.etag = etag;
+	}
+
 	void OnTidalApiSuccess(std::string_view json) override {
 		result.json = json;
 		result.finished = true;
@@ -124,16 +128,16 @@ TidalFetch(TidalClient &client, std::span<const std::string> paths,
 }
 
 TidalAsyncFetch::TidalAsyncFetch(EventLoop &event_loop, TidalClient &_client,
-				 std::vector<std::string> &&_paths,
+				 std::vector<TidalRequestSpec> &&_specs,
 				 Callback _callback) noexcept
-	:client(_client), paths(std::move(_paths)), callback(_callback),
+	:client(_client), specs(std::move(_specs)), callback(_callback),
 	 item_event(event_loop, BIND_THIS_METHOD(OnItemEvent)),
 	 timeout_event(event_loop, BIND_THIS_METHOD(OnTimeout)),
-	 results(paths.size())
+	 results(specs.size())
 {
-	assert(!paths.empty());
+	assert(!specs.empty());
 
-	items.reserve(paths.size());
+	items.reserve(specs.size());
 }
 
 TidalAsyncFetch::~TidalAsyncFetch() noexcept = default;
@@ -153,11 +157,11 @@ TidalAsyncFetch::StartItems(std::size_t _n_finished) noexcept
 {
 	TidalFetchHandler &handler = *this;
 
-	while (items.size() < paths.size() &&
+	while (items.size() < specs.size() &&
 	       items.size() - _n_finished < MAX_CONCURRENT) {
 		const std::size_t i = items.size();
 		items.push_back(std::make_unique<TidalFetchItem>(handler, client,
-								 std::string{paths[i]},
+								 TidalRequestSpec{specs[i]},
 								 results[i]));
 	}
 }
@@ -183,7 +187,7 @@ TidalAsyncFetch::OnItemEvent() noexcept
 		n = n_finished;
 	}
 
-	if (n < paths.size()) {
+	if (n < specs.size()) {
 		StartItems(n);
 		return;
 	}

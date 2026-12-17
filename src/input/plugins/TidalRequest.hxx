@@ -17,7 +17,7 @@
 class TidalRequest final : TidalSessionHandler, TidalApiHandler {
 	TidalClient &client;
 
-	const std::string path;
+	const TidalRequestSpec spec;
 
 	TidalApiHandler &handler;
 
@@ -27,15 +27,15 @@ class TidalRequest final : TidalSessionHandler, TidalApiHandler {
 
 public:
 	/**
-	 * @param _path the path and query string; the "countryCode"
-	 * parameter will be appended
+	 * @param _spec the "countryCode" parameter will be appended
+	 * to its path
 	 *
 	 * @param _handler its methods will be called in the event
 	 * loop thread and are allowed to destroy this object
 	 */
-	TidalRequest(TidalClient &_client, std::string &&_path,
+	TidalRequest(TidalClient &_client, TidalRequestSpec &&_spec,
 		     TidalApiHandler &_handler) noexcept
-		:client(_client), path(std::move(_path)), handler(_handler) {}
+		:client(_client), spec(std::move(_spec)), handler(_handler) {}
 
 	/**
 	 * Cancels the request.  This may block until a pending
@@ -59,6 +59,10 @@ private:
 	void OnTidalSession() noexcept override;
 
 	/* virtual methods from TidalApiHandler */
+	void OnTidalApiEtag(std::string_view etag) noexcept override {
+		handler.OnTidalApiEtag(etag);
+	}
+
 	void OnTidalApiSuccess(std::string_view json) override;
 	void OnTidalApiError(std::exception_ptr error) noexcept override;
 };

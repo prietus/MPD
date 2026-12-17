@@ -554,6 +554,10 @@ if sqlite_dep.found()
   ]
 endif
 
+if enable_tidal and enable_database
+  sources += 'src/command/TidalPlaylistCommands.cxx'
+endif
+
 if chromaprint_dep.found()
   sources += [
     'src/command/FingerprintCommands.cxx',

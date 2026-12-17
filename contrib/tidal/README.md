@@ -81,7 +81,9 @@ Then use any MPD client, for example ncmpcpp:
     ncmpcpp -c contrib/tidal/ncmpcpp.conf
 
 Your favorites, mixes and new releases are in the directory `Tidal`;
-searches include the whole Tidal catalog.  After adding favorites in the
+searches include the whole Tidal catalog.  Your Tidal playlists are in
+the playlist editor and can be modified there; add songs to the playlist
+`Tidal Favorites` to make them favorites.  After adding favorites in the
 Tidal app, use the "update" function of the client to see them
 immediately.
 

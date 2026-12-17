@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <deque>
 #include <exception>
 #include <map>
 #include <string>
@@ -28,6 +29,12 @@ public:
 		std::string body;
 
 		/**
+		 * The "ETag" response header or empty if there is
+		 * none.
+		 */
+		std::string etag;
+
+		/**
 		 * If this is set, then the request has failed.
 		 * Errors are remembered for a short time, because a
 		 * command which was suspended to wait for this
@@ -48,6 +55,13 @@ private:
 	 */
 	std::size_t size = 0;
 
+	/**
+	 * The most recent versions ("ETag") of each playlist which
+	 * were created or replaced by us.  The key is the playlist
+	 * id.
+	 */
+	std::map<std::string, std::deque<std::string>, std::less<>> own_versions;
+
 public:
 	explicit TidalResponseCache(std::size_t _max_size) noexcept
 		:max_size(_max_size) {}
@@ -56,6 +70,22 @@ public:
 		map.clear();
 		size = 0;
 	}
+
+	/**
+	 * Remove all items whose path begins with this prefix.
+	 */
+	void Forget(std::string_view prefix) noexcept;
+
+	/**
+	 * Remember that this version of a playlist was created or
+	 * replaced by us.
+	 */
+	void AddOwnVersion(std::string_view playlist_id,
+			   std::string_view etag) noexcept;
+
+	[[gnu::pure]]
+	bool IsOwnVersion(std::string_view playlist_id,
+			  std::string_view etag) const noexcept;
 
 	/**
 	 * @return nullptr if there is no such item or if it has

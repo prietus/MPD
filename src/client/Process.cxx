@@ -4,6 +4,7 @@
 #include "Client.hxx"
 #include "Config.hxx"
 #include "Domain.hxx"
+#include "PendingEdit.hxx"
 #include "command/AllCommands.hxx"
 #include "Log.hxx"
 #include "util/StringAPI.hxx"
@@ -16,11 +17,38 @@
 #define CLIENT_LIST_MODE_END "command_list_end"
 
 CommandResult
+Client::CommitPendingEdit(unsigned num) noexcept
+{
+	return pending_edit
+		? command_commit_edit(*this, num)
+		: CommandResult::OK;
+}
+
+CommandResult
 Client::ProcessCommandList(CommandListProgress &&progress) noexcept
 {
 	assert(!suspended_list);
 
-	while (!progress.list.empty()) {
+	while (true) {
+		const bool end = progress.list.empty();
+
+		if (pending_edit &&
+		    (end || !pending_edit->IsContinuedBy(progress.list.front()))) {
+			assert(progress.next > 0);
+
+			auto ret = CommitPendingEdit(progress.next - 1);
+			if (ret == CommandResult::BACKGROUND) {
+				progress.committing = true;
+				suspended_list.emplace(std::move(progress));
+			}
+
+			if (ret != CommandResult::OK)
+				return ret;
+		}
+
+		if (end)
+			return CommandResult::OK;
+
 		std::string line = std::move(progress.list.front());
 		progress.list.pop_front();
 		char *cmd = line.data();
@@ -33,6 +61,8 @@ Client::ProcessCommandList(CommandListProgress &&progress) noexcept
 
 		if (ret == CommandResult::BACKGROUND)
 			suspended_list.emplace(std::move(progress));
+		else if (ret != CommandResult::OK)
+			pending_edit.reset();
 
 		if (ret != CommandResult::OK)
 			return ret;
@@ -40,8 +70,6 @@ Client::ProcessCommandList(CommandListProgress &&progress) noexcept
 		if (progress.list_ok)
 			Write("list_OK\n");
 	}
-
-	return CommandResult::OK;
 }
 
 [[gnu::pure]]
@@ -139,6 +167,8 @@ Client::ProcessLine(char *line) noexcept
 				 "[{}] process command {:?}",
 				 name, line);
 			auto ret = command_process(*this, 0, line, false);
+			if (ret == CommandResult::OK)
+				ret = CommitPendingEdit(0);
 			FmtDebug(client_domain,
 				 "[{}] command returned {}",
 				 name, unsigned(ret));
