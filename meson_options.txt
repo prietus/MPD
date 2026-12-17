@@ -106,6 +106,7 @@ option('smbclient', type: 'feature', value: 'disabled', description: 'SMB suppor
 #
 
 option('qobuz', type: 'feature', description: 'Qobuz client')
+option('tidal', type: 'feature', description: 'Tidal client')
 
 #
 # Archive plugins

@@ -390,6 +390,23 @@ if curl_dep.found()
   )
 endif
 
+if enable_tidal
+  test(
+    'TestTidal',
+    executable(
+      'TestTidal',
+      'TestTidal.cxx',
+      include_directories: inc,
+      dependencies: [
+        input_glue_dep,
+        fs_dep,
+        gtest_dep,
+      ],
+    ),
+    protocol: 'gtest',
+  )
+endif
+
 #
 # Archive
 #

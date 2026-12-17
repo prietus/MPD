@@ -1,4 +1,6 @@
 ver 0.26 (not yet released)
+* input
+  - tidal: new plugin to play Tidal streams (using OAuth)
 * decoder
   - adplug: support seeking
   - ffmpeg: support DSD output

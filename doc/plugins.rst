@@ -368,6 +368,44 @@ in the form ``qobuz://track/ID``, e.g.:
    * - **format_id N**
      - The `Qobuz format identifier <https://github.com/Qobuz/api-documentation/blob/master/endpoints/track/getFileUrl.md#parameters>`_, i.e. a number which chooses the format and quality to be requested from Qobuz. The default is "5" (320 kbit/s MP3).
 
+tidal
+-----
+
+Play songs from the commercial streaming service Tidal. It plays URLs
+in the form ``tidal://track/ID``, e.g.:
+
+.. code-block:: none
+
+    mpc add tidal://track/59727857
+
+This plugin uses an API which is not officially documented by Tidal
+and may stop working at any time. Encrypted streams and DASH manifests
+are not supported.
+
+Before it can be used, a session file must be created with the script
+:file:`contrib/tidal-login.py`, which requires the Python package
+``tidalapi``:
+
+.. code-block:: none
+
+    python3 contrib/tidal-login.py ~/.config/mpd/tidal.json
+
+The file contains credentials for your Tidal account. :program:`MPD`
+must be allowed to write to it (and to its directory), because it
+needs to update the file each time Tidal replaces the refresh
+token. Do not share this file with other programs.
+
+.. list-table::
+   :widths: 20 80
+   :header-rows: 1
+
+   * - Setting
+     - Description
+   * - **session_file PATH**
+     - The path of the session file.
+   * - **audioquality Q**
+     - The audio quality requested from Tidal, e.g. ``LOW``, ``HIGH`` or ``LOSSLESS``. Tidal may choose a lower quality. The default is ``HIGH`` (320 kbit/s AAC).
+
 .. _decoder_plugins:
      
 Decoder plugins

@@ -5,6 +5,7 @@
 #include "InputPlugin.hxx"
 #include "input/Features.h"
 #include "plugins/QobuzInputPlugin.hxx"
+#include "plugins/TidalInputPlugin.hxx"
 #include "config.h"
 
 #ifdef ENABLE_ALSA
@@ -37,6 +38,9 @@ constinit const InputPlugin *const input_plugins[] = {
 #endif
 #ifdef ENABLE_QOBUZ
 	&qobuz_input_plugin,
+#endif
+#ifdef ENABLE_TIDAL
+	&tidal_input_plugin,
 #endif
 #ifdef ENABLE_CURL
 	&input_plugin_curl,

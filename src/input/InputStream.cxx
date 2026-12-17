@@ -42,6 +42,7 @@ ExpensiveSeeking(std::string_view uri) noexcept
 {
 	return StringStartsWithIgnoreCase(uri, "http://") ||
 		StringStartsWithIgnoreCase(uri, "qobuz://") ||
+		StringStartsWithIgnoreCase(uri, "tidal://") ||
 		StringStartsWithIgnoreCase(uri, "https://");
 }
 

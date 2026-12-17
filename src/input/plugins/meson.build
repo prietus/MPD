@@ -57,6 +57,30 @@ if enable_qobuz
   ]
 endif
 
+tidal_feature = get_option('tidal')
+if tidal_feature.disabled()
+  enable_tidal = false
+else
+  enable_tidal = curl_dep.found() and nlohmann_json_dep.found() and crypto_base64_dep.found()
+  if not enable_tidal and tidal_feature.enabled()
+    error('Tidal requires CURL, nlohmann_json and FFmpeg')
+  endif
+endif
+input_features.set('ENABLE_TIDAL', enable_tidal)
+if enable_tidal
+  input_plugins_sources += [
+    'TidalApiRequest.cxx',
+    'TidalClient.cxx',
+    'TidalError.cxx',
+    'TidalInputPlugin.cxx',
+    'TidalManifest.cxx',
+    'TidalRefreshRequest.cxx',
+    'TidalRequest.cxx',
+    'TidalSession.cxx',
+    'TidalTagScanner.cxx',
+  ]
+endif
+
 input_plugins = static_library(
   'input_plugins',
   input_plugins_sources,
@@ -73,6 +97,8 @@ input_plugins = static_library(
     smbclient_dep,
     nlohmann_json_dep,
     crypto_md5_dep,
+    crypto_base64_dep,
+    io_fs_dep,
     uri_dep,
   ],
 )
