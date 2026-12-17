@@ -17,6 +17,8 @@
 #include "TagAny.hxx"
 #include "db/Features.hxx" // for ENABLE_DATABASE
 #include "db/Interface.hxx"
+#include "db/plugins/tidal/Glue.hxx"
+#include "input/Features.h" // for ENABLE_TIDAL
 #include "song/LightSong.hxx"
 #include "storage/StorageInterface.hxx"
 #include "fs/AllocatedPath.hxx"
@@ -359,6 +361,36 @@ read_db_art(Client &client, Response &r, std::string_view uri, const uint64_t of
 }
 #endif
 
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+
+/**
+ * Send (a part of) the cover of a Tidal track.
+ *
+ * @param type send the MIME type?
+ * @return false if there is no cover
+ */
+static bool
+PrintTidalCover(Response &r, std::string_view uri, std::size_t offset,
+		bool type)
+{
+	auto image = ReadTidalCover(uri);
+	if (image.empty())
+		return false;
+
+	if (offset > image.size())
+		throw ProtocolError(ACK_ERROR_ARG, "Bad file offset");
+
+	r.Fmt("size: {}\n", image.size());
+	if (type)
+		r.Write("type: image/jpeg\n");
+
+	image = image.substr(offset, r.GetClient().binary_limit);
+	r.WriteBinary(std::as_bytes(std::span{image}));
+	return true;
+}
+
+#endif
+
 CommandResult
 handle_album_art(Client &client, Request args, Response &r)
 {
@@ -366,6 +398,16 @@ handle_album_art(Client &client, Request args, Response &r)
 
 	const char *uri = args.front();
 	size_t offset = args.ParseUnsigned(1);
+
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+	if (IsTidalTrack(uri)) {
+		if (PrintTidalCover(r, uri, offset, false))
+			return CommandResult::OK;
+
+		r.Error(ACK_ERROR_NO_EXIST, "No file exists");
+		return CommandResult::ERROR;
+	}
+#endif
 
 	const auto located_uri = LocateUri(UriPluginKind::INPUT, uri, &client
 #ifdef ENABLE_DATABASE
@@ -452,6 +494,13 @@ handle_read_picture(Client &client, Request args, Response &r)
 
 	const char *const uri = args.front();
 	const size_t offset = args.ParseUnsigned(1);
+
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+	if (IsTidalTrack(uri)) {
+		PrintTidalCover(r, uri, offset, true);
+		return CommandResult::OK;
+	}
+#endif
 
 	PrintPictureHandler handler(r, offset);
 	TagScanAny(client, uri, handler);

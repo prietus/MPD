@@ -38,7 +38,7 @@ public:
  * thread.
  */
 class TidalClient final : TidalRefreshHandler {
-	const std::string base_url, auth_url;
+	const std::string base_url, auth_url, image_url;
 	const std::string audio_quality;
 
 	const AllocatedPath session_path;
@@ -74,6 +74,7 @@ class TidalClient final : TidalRefreshHandler {
 public:
 	TidalClient(EventLoop &event_loop,
 		    std::string_view _base_url, std::string_view _auth_url,
+		    std::string_view _image_url,
 		    std::string_view _audio_quality,
 		    AllocatedPath &&_session_path, TidalSession &&_session);
 
@@ -93,6 +94,10 @@ public:
 
 	const std::string &GetBaseUrl() const noexcept {
 		return base_url;
+	}
+
+	const std::string &GetImageUrl() const noexcept {
+		return image_url;
 	}
 
 	const std::string &GetAudioQuality() const noexcept {

@@ -28,8 +28,14 @@ public:
  * An authenticated GET request to the Tidal API.  All methods must be
  * called in the event loop thread.
  *
- * Paths beginning with "/v2/" refer to version 2 of the API, all others
- * to version 1.
+ * There are three kinds of paths:
+ *
+ * - "/images/...": a public image; for these, no credentials are sent,
+ *   and OnTidalApiSuccess() receives the image data
+ *
+ * - "/v2/...": version 2 of the API
+ *
+ * - everything else: version 1 of the API
  */
 class TidalApiRequest final : Curl::StringResponseHandler {
 	CurlSlist request_headers;
@@ -37,6 +43,8 @@ class TidalApiRequest final : Curl::StringResponseHandler {
 	Curl::AsyncRequest request;
 
 	TidalApiHandler &handler;
+
+	const bool is_image;
 
 	/**
 	 * The access token used by this request.
@@ -50,6 +58,11 @@ public:
 	TidalApiRequest(TidalClient &client, const TidalSession &session,
 			std::string_view path,
 			TidalApiHandler &_handler);
+
+	[[gnu::pure]]
+	static bool IsImagePath(std::string_view path) noexcept {
+		return path.starts_with("/images/");
+	}
 
 	const std::string &GetAccessToken() const noexcept {
 		return access_token;

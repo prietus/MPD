@@ -5,6 +5,7 @@ ver 0.26 (not yet released)
   - tidal: new plugin to browse and search Tidal
   - tidal: do not block other clients while waiting for Tidal
   - tidal: add mixes, radios, similar artists and new releases
+  - tidal: provide album covers ("albumart", "readpicture")
   - simple: add setting "tidal_directory" to combine local music with Tidal
 * decoder
   - adplug: support seeking

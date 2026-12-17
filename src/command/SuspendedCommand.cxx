@@ -26,6 +26,7 @@ static constexpr unsigned MAX_SUSPENDED = 16;
 static constexpr std::array suspendable_commands{
 	"add"sv,
 	"addid"sv,
+	"albumart"sv,
 	"count"sv,
 	"find"sv,
 	"findadd"sv,
@@ -35,6 +36,7 @@ static constexpr std::array suspendable_commands{
 	"listfiles"sv,
 	"lsinfo"sv,
 	"playlistadd"sv,
+	"readpicture"sv,
 	"search"sv,
 	"searchadd"sv,
 	"searchaddpl"sv,

@@ -23,7 +23,7 @@ class TidalResponseCache {
 public:
 	struct Item {
 		/**
-		 * The response body.
+		 * The response body: JSON or an image.
 		 */
 		std::string body;
 

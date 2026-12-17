@@ -21,7 +21,8 @@ class TidalFetchItem;
 
 struct TidalFetchResult {
 	/**
-	 * The response body (only if there is no #error).
+	 * The response body (only if there is no #error).  This is
+	 * JSON or an image, see #TidalApiRequest.
 	 */
 	std::string json;
 

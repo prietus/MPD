@@ -17,10 +17,11 @@ static constexpr std::chrono::seconds REFRESH_RETRY_DELAY{30};
 
 TidalClient::TidalClient(EventLoop &event_loop,
 			 std::string_view _base_url, std::string_view _auth_url,
+			 std::string_view _image_url,
 			 std::string_view _audio_quality,
 			 AllocatedPath &&_session_path,
 			 TidalSession &&_session)
-	:base_url(_base_url), auth_url(_auth_url),
+	:base_url(_base_url), auth_url(_auth_url), image_url(_image_url),
 	 audio_quality(_audio_quality),
 	 session_path(std::move(_session_path)),
 	 curl(event_loop),

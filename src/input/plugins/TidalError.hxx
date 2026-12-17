@@ -27,6 +27,10 @@ public:
 		:std::runtime_error(msg),
 		 status(_status), sub_status(_sub_status) {}
 
+	unsigned GetStatus() const noexcept {
+		return status;
+	}
+
 	/**
 	 * Was the access token rejected, i.e. may the request succeed
 	 * after refreshing it?
@@ -43,3 +47,10 @@ public:
  */
 void
 CheckTidalResponse(const Curl::StringResponse &response);
+
+/**
+ * Throw an exception if the response is not a successful JPEG or PNG
+ * image.
+ */
+void
+CheckTidalImageResponse(const Curl::StringResponse &response);

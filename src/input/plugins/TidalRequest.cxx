@@ -17,6 +17,18 @@ TidalRequest::~TidalRequest() noexcept
 	});
 }
 
+static std::string
+MakeFullPath(std::string_view path, std::string_view country_code)
+{
+	if (TidalApiRequest::IsImagePath(path))
+		return std::string{path};
+
+	return fmt::format("{}{}countryCode={}"sv,
+			   path,
+			   path.find('?') == path.npos ? '?' : '&',
+			   country_code);
+}
+
 void
 TidalRequest::OnTidalSession() noexcept
 {
@@ -25,10 +37,7 @@ TidalRequest::OnTidalSession() noexcept
 
 		TidalApiHandler &h = *this;
 		request = std::make_unique<TidalApiRequest>(client, session,
-							    fmt::format("{}{}countryCode={}"sv,
-									path,
-									path.find('?') == path.npos ? '?' : '&',
-									session.country_code),
+							    MakeFullPath(path, session.country_code),
 							    h);
 		request->Start();
 	} catch (...) {

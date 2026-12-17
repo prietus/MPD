@@ -3,6 +3,7 @@
 
 #include "TidalDatabasePlugin.hxx"
 #include "Catalog.hxx"
+#include "Glue.hxx"
 #include "Names.hxx"
 #include "Query.hxx"
 #include "db/DatabaseError.hxx"
@@ -128,6 +129,13 @@ public:
 	}
 };
 
+class TidalDatabase;
+
+/**
+ * The instance used by the functions in Glue.hxx.
+ */
+TidalDatabase *global_tidal_database;
+
 class TidalDatabase final : public Database {
 	DatabaseListener &listener;
 
@@ -151,7 +159,19 @@ public:
 		      bool _mounted) noexcept
 		:Database(tidal_db_plugin), listener(_listener),
 		 catalog(event_loop),
-		 mounted(_mounted) {}
+		 mounted(_mounted) {
+		if (global_tidal_database == nullptr)
+			global_tidal_database = this;
+	}
+
+	~TidalDatabase() noexcept override {
+		if (global_tidal_database == this)
+			global_tidal_database = nullptr;
+	}
+
+	TidalCatalog &GetCatalog() const noexcept {
+		return catalog;
+	}
 
 	static DatabasePtr Create(EventLoop &main_event_loop, EventLoop &,
 				  DatabaseListener &listener,
@@ -837,4 +857,17 @@ void
 PrefetchTidalDatabase(const Database &db, const DatabaseSelection &selection)
 {
 	static_cast<const TidalDatabase &>(db).Prefetch(selection, true);
+}
+
+bool
+IsTidalTrack(std::string_view uri) noexcept
+{
+	return global_tidal_database != nullptr &&
+		!ParseTidalTrackUri(uri).empty();
+}
+
+std::string_view
+ReadTidalCover(std::string_view uri)
+{
+	return global_tidal_database->GetCatalog().GetCover(ParseTidalTrackUri(uri));
 }

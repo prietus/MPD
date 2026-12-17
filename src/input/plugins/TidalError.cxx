@@ -71,3 +71,14 @@ CheckTidalResponse(const Curl::StringResponse &response)
 	if (!IsJson(response))
 		throw std::runtime_error{"Not a JSON response from Tidal"};
 }
+
+void
+CheckTidalImageResponse(const Curl::StringResponse &response)
+{
+	if (response.status != 200)
+		ThrowTidalError(response);
+
+	const auto i = response.headers.find("content-type");
+	if (i == response.headers.end() || !i->second.starts_with("image/"sv))
+		throw std::runtime_error{"Not an image from Tidal"};
+}

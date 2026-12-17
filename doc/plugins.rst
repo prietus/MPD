@@ -109,6 +109,8 @@ directory, use the ``simple`` plugin with the setting
 - The directory :file:`Track Radio/ID` (which is not listed)
   contains songs similar to the track with the given id, e.g. ``mpc
   add "Tidal/Track Radio/59727857"``.
+- The commands ``readpicture`` and ``albumart`` provide the album
+  cover.
 - Searching covers the whole Tidal catalog (but Tidal limits the
   number of results). Tags which are unknown to Tidal's search, such
   as ``genre``, are only looked up in the user's favorite albums and

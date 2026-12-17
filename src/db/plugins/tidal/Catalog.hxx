@@ -76,6 +76,11 @@ class TidalCatalog {
 
 	const std::shared_ptr<TidalResponseCache> cache;
 
+	/**
+	 * A separate cache, so images do not evict everything else.
+	 */
+	const std::shared_ptr<TidalResponseCache> image_cache;
+
 public:
 	/**
 	 * @param _event_loop the main #EventLoop
@@ -148,7 +153,24 @@ public:
 	 */
 	TidalTrack GetTrack(std::string_view track_id);
 
+	/**
+	 * Load the cover image of a track.
+	 *
+	 * @return the image data or an empty string if there is no
+	 * cover; it is valid until the next method call
+	 */
+	std::string_view GetCover(std::string_view track_id);
+
 private:
+	std::string GetCoverId(std::string_view track_id);
+
+	/**
+	 * Load an image.
+	 *
+	 * @param path see #TidalApiRequest
+	 */
+	std::string_view LoadImage(const std::string &path);
+
 	/**
 	 * Load all paths which are not cached.
 	 *

@@ -7,11 +7,13 @@
 #include "PendingFetch.hxx"
 #include "event/PendingOperation.hxx"
 #include "input/plugins/TidalClient.hxx"
+#include "input/plugins/TidalError.hxx"
 #include "input/plugins/TidalFetch.hxx"
 #include "input/plugins/TidalInputPlugin.hxx"
 #include "input/plugins/TidalTrack.hxx"
 #include "lib/curl/Form.hxx"
 #include "util/ByteSizes.hxx"
+#include "util/CharUtil.hxx"
 #include "util/Domain.hxx"
 #include "util/Exception.hxx"
 #include "Log.hxx"
@@ -19,6 +21,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <stdexcept>
@@ -38,6 +41,7 @@ static constexpr std::size_t PLAYLISTS_PAGE_SIZE = 50;
 static constexpr std::size_t MAX_ARTIST_ALBUMS = 500;
 
 static constexpr std::size_t MAX_CACHE_SIZE = 64_MiB;
+static constexpr std::size_t MAX_IMAGE_CACHE_SIZE = 32_MiB;
 
 static TidalClient &
 GetClient()
@@ -117,7 +121,11 @@ ParseTrack(const nlohmann::json &j, const TidalAlbum *album=nullptr)
 
 	/* when this track gets added to the queue, its tags are
 	   already known */
-	GetClient().GetTagCache().Put(id, tag);
+	auto &tag_cache = GetClient().GetTagCache();
+	tag_cache.Put(id, tag);
+
+	if (const auto i = j.find("album"sv); i != j.end() && i->is_object())
+		tag_cache.PutCover(id, GetString(*i, "cover"sv));
 
 	return {fmt::format("tidal://track/{}"sv, id), std::move(tag)};
 }
@@ -237,7 +245,8 @@ GetItems(const nlohmann::json &j)
 
 TidalCatalog::TidalCatalog(EventLoop &_event_loop) noexcept
 	:event_loop(_event_loop),
-	 cache(std::make_shared<TidalResponseCache>(MAX_CACHE_SIZE))
+	 cache(std::make_shared<TidalResponseCache>(MAX_CACHE_SIZE)),
+	 image_cache(std::make_shared<TidalResponseCache>(MAX_IMAGE_CACHE_SIZE))
 {
 }
 
@@ -589,4 +598,75 @@ TidalCatalog::GetTrack(std::string_view track_id)
 		return {fmt::format("tidal://track/{}"sv, track_id), std::move(*tag)};
 
 	return ParseTrack(Load(fmt::format("/tracks/{}"sv, track_id)));
+}
+
+/**
+ * Image ids are inserted into URLs, therefore be strict.
+ */
+[[gnu::pure]]
+static bool
+IsValidImageId(std::string_view id) noexcept
+{
+	return !id.empty() && std::all_of(id.begin(), id.end(), [](char ch){
+		return IsAlphaNumericASCII(ch) || ch == '-';
+	});
+}
+
+std::string
+TidalCatalog::GetCoverId(std::string_view track_id)
+{
+	const auto &tag_cache = GetClient().GetTagCache();
+	if (auto id = tag_cache.GetCover(track_id))
+		return std::move(*id);
+
+	/* this adds it to the tag_cache */
+	ParseTrack(Load(fmt::format("/tracks/{}"sv, track_id)));
+	return tag_cache.GetCover(track_id).value_or(std::string{});
+}
+
+std::string_view
+TidalCatalog::LoadImage(const std::string &path)
+{
+	const auto now = std::chrono::steady_clock::now();
+
+	const auto *item = image_cache->Find(path, now);
+	if (item == nullptr) {
+		if (ScopeAllowPending::IsAllowed())
+			throw OperationPending{
+				std::make_shared<TidalPendingFetch>(event_loop, GetClient(),
+								    image_cache,
+								    std::vector{path}),
+			};
+
+		auto responses = TidalFetch(GetClient(), {&path, 1},
+					    TIDAL_FETCH_TIMEOUT);
+		image_cache->Put(path, std::move(responses.front()), now);
+		item = image_cache->Find(path, now);
+		assert(item != nullptr);
+	}
+
+	if (item->error)
+		std::rethrow_exception(item->error);
+
+	return item->body;
+}
+
+std::string_view
+TidalCatalog::GetCover(std::string_view track_id)
+{
+	auto id = GetCoverId(track_id);
+	if (!IsValidImageId(id))
+		return {};
+
+	std::replace(id.begin(), id.end(), '-', '/');
+
+	try {
+		return LoadImage(fmt::format("/images/{}/1280x1280.jpg"sv, id));
+	} catch (const TidalError &e) {
+		if (e.GetStatus() != 403 && e.GetStatus() != 404)
+			throw;
+	}
+
+	/* old albums may not be available in the largest size */
+	return LoadImage(fmt::format("/images/{}/640x640.jpg"sv, id));
 }

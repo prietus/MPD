@@ -137,9 +137,12 @@ InitTidalInput(EventLoop &event_loop, const ConfigBlock &block)
 	const char *auth_url = block.GetBlockValue("auth_url",
 						   "https://auth.tidal.com/v1/oauth2/token");
 
+	const char *image_url = block.GetBlockValue("image_url",
+						    "https://resources.tidal.com/images");
+
 	auto session = LoadTidalSession(session_path);
 
-	tidal_client = new TidalClient(event_loop, base_url, auth_url,
+	tidal_client = new TidalClient(event_loop, base_url, auth_url, image_url,
 				       audio_quality,
 				       std::move(session_path),
 				       std::move(session));

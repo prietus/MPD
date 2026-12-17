@@ -25,6 +25,11 @@ class TidalTagCache {
 
 	std::map<std::string, Tag, std::less<>> map;
 
+	/**
+	 * Maps track ids to the ids of their cover images.
+	 */
+	std::map<std::string, std::string, std::less<>> covers;
+
 public:
 	void Put(std::string_view track_id, const Tag &tag) noexcept {
 		const std::lock_guard protect{mutex};
@@ -39,6 +44,30 @@ public:
 		    (tag.HasType(TAG_ALBUM_ARTIST) ||
 		     !i->second.HasType(TAG_ALBUM_ARTIST)))
 			i->second = Tag{tag};
+	}
+
+	void PutCover(std::string_view track_id,
+		      std::string_view cover_id) noexcept {
+		const std::lock_guard protect{mutex};
+
+		if (covers.size() >= MAX_SIZE)
+			covers.clear();
+
+		covers.insert_or_assign(std::string{track_id}, cover_id);
+	}
+
+	/**
+	 * @return std::nullopt if the track is unknown or an empty
+	 * string if it has no cover
+	 */
+	std::optional<std::string> GetCover(std::string_view track_id) const noexcept {
+		const std::lock_guard protect{mutex};
+
+		const auto i = covers.find(track_id);
+		if (i == covers.end())
+			return std::nullopt;
+
+		return i->second;
 	}
 
 	std::optional<Tag> Get(std::string_view track_id) const noexcept {
