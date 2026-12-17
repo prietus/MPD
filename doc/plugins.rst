@@ -379,8 +379,9 @@ in the form ``tidal://track/ID``, e.g.:
     mpc add tidal://track/59727857
 
 This plugin uses an API which is not officially documented by Tidal
-and may stop working at any time. Encrypted streams and DASH manifests
-are not supported.
+and may stop working at any time. Encrypted streams are not
+supported. Most streams require the :ref:`decoder_ffmpeg` decoder
+plugin.
 
 Before it can be used, a session file must be created with the script
 :file:`contrib/tidal-login.py`, which requires the Python package
@@ -388,7 +389,10 @@ Before it can be used, a session file must be created with the script
 
 .. code-block:: none
 
-    python3 contrib/tidal-login.py ~/.config/mpd/tidal.json
+    python3 contrib/tidal-login.py --pkce ~/.config/mpd/tidal.json
+
+Without the option ``--pkce``, the login is easier (no need to copy a
+URL from the browser), but Tidal will only deliver lossy streams.
 
 The file contains credentials for your Tidal account. :program:`MPD`
 must be allowed to write to it (and to its directory), because it
@@ -404,7 +408,7 @@ token. Do not share this file with other programs.
    * - **session_file PATH**
      - The path of the session file.
    * - **audioquality Q**
-     - The audio quality requested from Tidal, e.g. ``LOW``, ``HIGH`` or ``LOSSLESS``. Tidal may choose a lower quality. The default is ``HIGH`` (320 kbit/s AAC).
+     - The audio quality requested from Tidal, e.g. ``LOW``, ``HIGH`` (320 kbit/s AAC) or ``LOSSLESS`` (FLAC, requires a session created with ``--pkce``). Tidal may choose a lower quality. The default is ``HIGH``.
 
 .. _decoder_plugins:
      

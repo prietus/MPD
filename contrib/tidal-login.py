@@ -34,12 +34,8 @@ def write_private(path: str, data: dict) -> None:
         raise
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('session_file', help='the file to be created')
-    args = parser.parse_args()
-
-    session = tidalapi.Session()
+def login_device(session: tidalapi.Session) -> tuple[str, str]:
+    """Log in with a link.  This client only gets lossy streams."""
     login, future = session.login_oauth()
 
     url = login.verification_uri_complete
@@ -48,8 +44,32 @@ def main() -> None:
     print(f'Open this URL to authorize MPD (expires in {login.expires_in:.0f} s):\n{url}',
           flush=True)
 
+    future.result()
+    return session.config.client_id, session.config.client_secret
+
+
+def login_pkce(session: tidalapi.Session) -> tuple[str, str]:
+    """Log in with the browser.  This client is allowed to get FLAC."""
+    print(f'1. Open this URL and log in:\n\n{session.pkce_login_url()}\n\n'
+          '2. You will be redirected to an error page ("Oops"); this is expected.\n'
+          '3. Copy the complete URL of that page and paste it here.\n')
+    token = session.pkce_get_auth_token(input('URL: ').strip())
+    session.process_auth_token(token, is_pkce_token=True)
+    return session.config.client_id_pkce, session.config.client_secret_pkce
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--pkce', action='store_true',
+                        help='log in with the browser (required for lossless streams)')
+    parser.add_argument('session_file', help='the file to be created')
+    args = parser.parse_args()
+
+    session = tidalapi.Session()
+    login = login_pkce if args.pkce else login_device
+
     try:
-        future.result()
+        client_id, client_secret = login(session)
     except Exception as e:
         # don't print the message, it may contain credentials
         sys.exit(f'Login failed: {type(e).__name__}')
@@ -64,8 +84,8 @@ def main() -> None:
 
     path = os.path.abspath(os.path.expanduser(args.session_file))
     write_private(path, {
-        'client_id': session.config.client_id,
-        'client_secret': session.config.client_secret,
+        'client_id': client_id,
+        'client_secret': client_secret,
         'access_token': session.access_token,
         'refresh_token': session.refresh_token,
         'country_code': session.country_code or 'US',

@@ -12,18 +12,23 @@
 
 using std::string_view_literals::operator""sv;
 
-std::string
-ParseTidalPlaybackInfo(std::string_view json)
+/**
+ * Don't let the server make us open local files or other protocols.
+ *
+ * Throws if the URL is not acceptable.
+ */
+static void
+CheckUrl(std::string_view url)
 {
-	const auto info = nlohmann::json::parse(json);
+	if (!StringStartsWithIgnoreCase(url, "http://"sv) &&
+	    !StringStartsWithIgnoreCase(url, "https://"sv))
+		throw std::runtime_error{"Unsupported URL scheme in Tidal response"};
+}
 
-	const auto type = info.at("manifestMimeType"sv).get<std::string_view>();
-	if (type != "application/vnd.tidal.bts"sv)
-		throw FmtRuntimeError("Unsupported Tidal manifest type: {:?}", type);
-
-	const auto decoded = DecodeBase64(info.at("manifest"sv).get<std::string_view>());
-	const auto manifest =
-		nlohmann::json::parse(ToStringView(std::span<const std::byte>{decoded}));
+static std::string
+ParseBasicManifest(std::string_view json)
+{
+	const auto manifest = nlohmann::json::parse(json);
 
 	const auto encryption = manifest.at("encryptionType"sv).get<std::string_view>();
 	if (encryption != "NONE"sv)
@@ -31,12 +36,29 @@ ParseTidalPlaybackInfo(std::string_view json)
 				      encryption);
 
 	auto url = manifest.at("urls"sv).at(0).get<std::string>();
-
-	/* don't let the server make us open local files or other
-	   protocols */
-	if (!StringStartsWithIgnoreCase(url, "http://"sv) &&
-	    !StringStartsWithIgnoreCase(url, "https://"sv))
-		throw std::runtime_error{"Unsupported URL scheme in Tidal response"};
-
+	CheckUrl(url);
 	return url;
+}
+
+TidalStream
+ParseTidalPlaybackInfo(std::string_view json)
+{
+	const auto info = nlohmann::json::parse(json);
+
+	const auto type = info.at("manifestMimeType"sv).get<std::string_view>();
+	const auto decoded = DecodeBase64(info.at("manifest"sv).get<std::string_view>());
+	const auto manifest = ToStringView(std::span<const std::byte>{decoded});
+
+	if (type == "application/vnd.tidal.bts"sv)
+		return ParseBasicManifest(manifest);
+
+	if (type == "application/dash+xml"sv) {
+		auto dash = ParseTidalDashManifest(manifest);
+		CheckUrl(dash.initialization_url);
+		for (const auto &i : dash.segments)
+			CheckUrl(i.url);
+		return dash;
+	}
+
+	throw FmtRuntimeError("Unsupported Tidal manifest type: {:?}", type);
 }

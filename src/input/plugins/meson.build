@@ -61,9 +61,9 @@ tidal_feature = get_option('tidal')
 if tidal_feature.disabled()
   enable_tidal = false
 else
-  enable_tidal = curl_dep.found() and nlohmann_json_dep.found() and crypto_base64_dep.found()
+  enable_tidal = curl_dep.found() and expat_dep.found() and nlohmann_json_dep.found() and crypto_base64_dep.found()
   if not enable_tidal and tidal_feature.enabled()
-    error('Tidal requires CURL, nlohmann_json and FFmpeg')
+    error('Tidal requires CURL, Expat, nlohmann_json and FFmpeg')
   endif
 endif
 input_features.set('ENABLE_TIDAL', enable_tidal)
@@ -71,11 +71,14 @@ if enable_tidal
   input_plugins_sources += [
     'TidalApiRequest.cxx',
     'TidalClient.cxx',
+    'TidalDash.cxx',
     'TidalError.cxx',
     'TidalInputPlugin.cxx',
     'TidalManifest.cxx',
+    'TidalMp4.cxx',
     'TidalRefreshRequest.cxx',
     'TidalRequest.cxx',
+    'TidalSegmentInputStream.cxx',
     'TidalSession.cxx',
     'TidalTagScanner.cxx',
   ]
@@ -91,6 +94,7 @@ input_plugins = static_library(
     log_dep,
     alsa_dep,
     curl_dep,
+    expat_dep,
     ffmpeg_dep,
     libcdio_paranoia_dep,
     nfs_dep,

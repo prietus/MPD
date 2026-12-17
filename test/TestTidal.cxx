@@ -2,6 +2,7 @@
 // Copyright The Music Player Daemon Project
 
 #include "input/plugins/TidalManifest.hxx"
+#include "input/plugins/TidalMp4.hxx"
 #include "input/plugins/TidalSession.hxx"
 #include "input/plugins/TidalTagScanner.hxx"
 #include "tag/Tag.hxx"
@@ -71,8 +72,8 @@ TEST(Tidal, Refresh)
 TEST(Tidal, PlaybackInfo)
 {
 	/* {"encryptionType":"NONE","urls":["https://example.com/a.m4a"]} */
-	EXPECT_EQ(ParseTidalPlaybackInfo(R"({"manifestMimeType":"application/vnd.tidal.bts",
-"manifest":"eyJlbmNyeXB0aW9uVHlwZSI6Ik5PTkUiLCJ1cmxzIjpbImh0dHBzOi8vZXhhbXBsZS5jb20vYS5tNGEiXX0="})"sv),
+	EXPECT_EQ(std::get<std::string>(ParseTidalPlaybackInfo(R"({"manifestMimeType":"application/vnd.tidal.bts",
+"manifest":"eyJlbmNyeXB0aW9uVHlwZSI6Ik5PTkUiLCJ1cmxzIjpbImh0dHBzOi8vZXhhbXBsZS5jb20vYS5tNGEiXX0="})"sv)),
 		  "https://example.com/a.m4a");
 
 	/* {"encryptionType":"OLD_AES","urls":["https://example.com/a.m4a"]} */
@@ -83,7 +84,10 @@ TEST(Tidal, PlaybackInfo)
 	EXPECT_ANY_THROW(ParseTidalPlaybackInfo(R"({"manifestMimeType":"application/vnd.tidal.bts",
 "manifest":"eyJlbmNyeXB0aW9uVHlwZSI6Ik5PTkUiLCJ1cmxzIjpbImZpbGU6Ly8vZXRjL3Bhc3N3ZCJdfQ=="})"sv));
 
+	/* empty DASH manifest */
 	EXPECT_ANY_THROW(ParseTidalPlaybackInfo(R"({"manifestMimeType":"application/dash+xml","manifest":""})"sv));
+
+	EXPECT_ANY_THROW(ParseTidalPlaybackInfo(R"({"manifestMimeType":"foo/bar","manifest":""})"sv));
 }
 
 TEST(Tidal, Track)
@@ -98,4 +102,72 @@ TEST(Tidal, Track)
 	EXPECT_STREQ(tag.GetValue(TAG_ALBUM), "L");
 	EXPECT_STREQ(tag.GetValue(TAG_TRACK), "3");
 	EXPECT_STREQ(tag.GetValue(TAG_DISC), "1");
+}
+
+static constexpr auto dash_begin = R"(<?xml version="1.0"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period><AdaptationSet>)"sv;
+
+static constexpr auto dash_end = R"(<Representation id="FLAC,44100" codecs="flac">
+<SegmentTemplate timescale="44100" startNumber="5"
+ initialization="https://example.com/$RepresentationID$/init?a=1&amp;b=2"
+ media="https://example.com/$RepresentationID$/$Number$.mp4">
+<SegmentTimeline><S d="1000" r="2"/><S d="10"/></SegmentTimeline>
+</SegmentTemplate></Representation></AdaptationSet></Period></MPD>)"sv;
+
+static std::string
+MakeDash(std::string_view extra={})
+{
+	return std::string{dash_begin} + std::string{extra} + std::string{dash_end};
+}
+
+TEST(Tidal, Dash)
+{
+	const auto m = ParseTidalDashManifest(MakeDash());
+	EXPECT_EQ(m.initialization_url, "https://example.com/FLAC,44100/init?a=1&b=2");
+	EXPECT_EQ(m.timescale, 44100U);
+	ASSERT_EQ(m.segments.size(), 4U);
+	EXPECT_EQ(m.segments[0].url, "https://example.com/FLAC,44100/5.mp4");
+	EXPECT_EQ(m.segments[0].duration, 1000U);
+	EXPECT_EQ(m.segments[3].url, "https://example.com/FLAC,44100/8.mp4");
+	EXPECT_EQ(m.segments[3].duration, 10U);
+}
+
+TEST(Tidal, DashUnsupported)
+{
+	EXPECT_ANY_THROW(ParseTidalDashManifest(MakeDash("<ContentProtection/>"sv)));
+	EXPECT_ANY_THROW(ParseTidalDashManifest("<MPD/>"sv));
+	EXPECT_ANY_THROW(ParseTidalDashManifest("<MPD>"sv));
+	EXPECT_ANY_THROW(ParseTidalDashManifest(""sv));
+
+	auto replace = [](std::string_view from, std::string_view to) {
+		auto s = MakeDash();
+		s.replace(s.find(from), from.size(), to);
+		return s;
+	};
+
+	EXPECT_ANY_THROW(ParseTidalDashManifest(replace("r=\"2\""sv, "r=\"-1\""sv)));
+	EXPECT_ANY_THROW(ParseTidalDashManifest(replace("r=\"2\""sv, "r=\"4294967295\""sv)));
+	EXPECT_ANY_THROW(ParseTidalDashManifest(replace("d=\"10\""sv, "d=\"x\""sv)));
+	EXPECT_ANY_THROW(ParseTidalDashManifest(replace("$Number$"sv, "$Time$"sv)));
+}
+
+TEST(Tidal, SegmentIndex)
+{
+	const auto m = ParseTidalDashManifest(MakeDash());
+
+	/* ftyp, moov/trak/tkhd (version 0, track id 7) */
+	const auto init = "\0\0\0\x08" "ftyp"
+		"\0\0\0\x28" "moov" "\0\0\0\x20" "trak" "\0\0\0\x18" "tkhd"
+		"\0\0\0\x07" "\0\0\0\0" "\0\0\0\0" "\0\0\0\x07"sv;
+
+	const auto sidx = MakeTidalSegmentIndex(init, m, 0x1000000);
+	ASSERT_EQ(sidx.size(), 32U + 4U * 12U);
+	EXPECT_EQ(sidx.substr(0, 16), "\0\0\0\x50" "sidx" "\0\0\0\0" "\0\0\0\x07"sv);
+	EXPECT_EQ(sidx.substr(16, 4), "\0\0\xac\x44"sv);
+	EXPECT_EQ(sidx.substr(28, 16), "\0\0\0\x04" "\x01\0\0\0" "\0\0\x03\xe8" "\x90\0\0\0"sv);
+
+	EXPECT_ANY_THROW(MakeTidalSegmentIndex(""sv, m, 0x1000000));
+	EXPECT_ANY_THROW(MakeTidalSegmentIndex("\0\0\0\xff" "moov"sv, m, 0x1000000));
+
+	EXPECT_EQ(MakeMp4FreeHeader(0x10203), "\0\x01\x02\x03" "free"sv);
 }

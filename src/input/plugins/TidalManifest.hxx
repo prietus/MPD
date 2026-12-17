@@ -3,14 +3,22 @@
 
 #pragma once
 
+#include "TidalDash.hxx"
+
 #include <string>
 #include <string_view>
+#include <variant>
 
 /**
- * Extract the stream URL from a "playbackinfopostpaywall" response.
+ * Either the URL of a file or a list of segments.
+ */
+using TidalStream = std::variant<std::string, TidalDashManifest>;
+
+/**
+ * Parse a "playbackinfopostpaywall" response.
  *
- * Throws if there is no URL which can be played, e.g. because the
+ * Throws if there is nothing which can be played, e.g. because the
  * stream is encrypted.
  */
-std::string
+TidalStream
 ParseTidalPlaybackInfo(std::string_view json);

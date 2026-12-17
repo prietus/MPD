@@ -5,6 +5,7 @@
 #include "TidalClient.hxx"
 #include "TidalManifest.hxx"
 #include "TidalRequest.hxx"
+#include "TidalSegmentInputStream.hxx"
 #include "TidalTagScanner.hxx"
 #include "CurlInputPlugin.hxx"
 #include "PluginUnavailable.hxx"
@@ -73,11 +74,16 @@ private:
 void
 TidalInputStream::OnTidalApiSuccess(std::string_view json)
 {
-	const auto url = ParseTidalPlaybackInfo(json);
+	auto stream = ParseTidalPlaybackInfo(json);
 
 	{
 		const std::lock_guard protect{mutex};
-		SetInput(OpenCurlInputStream(url, {}, mutex));
+		if (const auto *url = std::get_if<std::string>(&stream))
+			SetInput(OpenCurlInputStream(*url, {}, mutex));
+		else
+			SetInput(std::make_unique<TidalSegmentInputStream>(GetUriView(), mutex,
+									   tidal_client->GetCurl(),
+									   std::get<TidalDashManifest>(std::move(stream))));
 	}
 
 	request.reset();
