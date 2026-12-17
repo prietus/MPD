@@ -104,6 +104,11 @@ directory, because :program:`MPD` supports only one database.
   client) or all songs is limited to the user's favorites; for a given
   artist, all albums are shown.
 
+The tag ``comment`` of all songs is ``TIDAL`` or ``TIDAL HI-RES`` (if
+Tidal offers the song with more than CD quality).  Clients can use it
+to distinguish them from other songs, but this tag must be enabled
+with :code:`metadata_to_use "+comment"`.
+
 Nothing is stored on disk, but responses are cached in memory: those
 which depend on the user's account and search results for 10 minutes,
 others for one day. The command ``update`` discards the cache.

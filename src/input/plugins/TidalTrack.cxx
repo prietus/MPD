@@ -8,6 +8,8 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+
 using std::string_view_literals::operator""sv;
 
 [[gnu::pure]]
@@ -18,6 +20,27 @@ GetString(const nlohmann::json &j, std::string_view name) noexcept
 	return i != j.end() && i->is_string()
 		? i->get<std::string_view>()
 		: std::string_view{};
+}
+
+/**
+ * Is this track available with more than CD quality?
+ */
+[[gnu::pure]]
+static bool
+IsHiRes(const nlohmann::json &j) noexcept
+{
+	const auto m = j.find("mediaMetadata"sv);
+	if (m == j.end() || !m->is_object())
+		return false;
+
+	const auto tags = m->find("tags"sv);
+	if (tags == m->end() || !tags->is_array())
+		return false;
+
+	return std::any_of(tags->begin(), tags->end(), [](const auto &i){
+		return i.is_string() &&
+			i.template get<std::string_view>() == "HIRES_LOSSLESS"sv;
+	});
 }
 
 static void
@@ -70,6 +93,10 @@ ParseTidalTrack(const nlohmann::json &j,
 	AddString(b, TAG_DATE, date);
 	AddNumber(b, TAG_TRACK, j, "trackNumber"sv);
 	AddNumber(b, TAG_DISC, j, "volumeNumber"sv);
+
+	/* allows clients to display where this song comes from; this
+	   tag is disabled by default (see "metadata_to_use") */
+	b.AddItem(TAG_COMMENT, IsHiRes(j) ? "TIDAL HI-RES"sv : "TIDAL"sv);
 
 	return b.Commit();
 }
