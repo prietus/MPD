@@ -1114,28 +1114,44 @@ remote playlists (absolute URI with a supported scheme).
 :command:`tidalfavorite list {TYPE}`
     Shows the ids of the favorites of the Tidal user (only
     available with the :ref:`Tidal database plugin
-    <tidal_database>`).  ``TYPE`` is ``album``, ``artist`` or
-    ``track``.  Example::
+    <tidal_database>`).  ``TYPE`` is ``album``, ``artist``, ``mix``
+    or ``track``.  Example::
 
      tidalfavorite list album
      TIDAL_ALBUMID: 80654032
      TIDAL_ALBUMID: 17925106
      OK
 
-    Artists are shown as ``TIDAL_ARTISTID`` and tracks as ``file``
-    (like in :ref:`listplaylist <command_listplaylist>`).
+    Artists are shown as ``TIDAL_ARTISTID``, mixes as
+    ``TIDAL_MIXID`` and tracks as ``file`` (like in
+    :ref:`listplaylist <command_listplaylist>`).
 
 :command:`tidalfavorite add {TYPE} {ID}`
-    Adds the album, artist or track with this id (see the tags
-    ``tidal_albumid`` and ``tidal_artistid``) to the favorites of the
-    Tidal user.
+    Adds the album, artist, mix or track with this id (see the tags
+    ``tidal_albumid`` and ``tidal_artistid``, and :ref:`tidalid
+    <command_tidalid>`) to the favorites of the Tidal user.
 
 :command:`tidalfavorite delete {TYPE} {ID}`
     Removes it from the favorites.
 
-    The favorite albums and artists are directories of the database,
-    therefore changing them emits the ``database`` idle event; the
-    favorite tracks are the stored playlist ``Tidal Favorites``.
+    The favorite albums, artists and mixes are directories of the
+    database, therefore changing them emits the ``database`` idle
+    event; the favorite tracks are the stored playlist ``Tidal
+    Favorites``.
+
+.. _command_tidalid:
+
+:command:`tidalid {URI}`
+    Tells what the directory ``URI`` of the :ref:`Tidal database
+    plugin <tidal_database>` is: the response is one of
+    ``TIDAL_ALBUMID``, ``TIDAL_ARTISTID``, ``TIDAL_MIXID`` or
+    ``TIDAL_PLAYLISTID`` with the id.  Example::
+
+     tidalid "Tidal/Home/Custom mixes/My Mix 1"
+     TIDAL_MIXID: 0022ed081bc0f608165ce3ac9a891d
+     OK
+
+    Other directories (e.g. lists of albums) are not found.
 
 The music database
 ==================

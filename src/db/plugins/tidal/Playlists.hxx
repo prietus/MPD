@@ -136,11 +136,12 @@ public:
 enum class TidalFavoriteType {
 	ALBUM,
 	ARTIST,
+	MIX,
 	TRACK,
 };
 
 /**
- * Parse "album", "artist" or "track".
+ * Parse "album", "artist", "mix" or "track".
  */
 [[gnu::pure]]
 std::optional<TidalFavoriteType>
@@ -151,7 +152,8 @@ ParseTidalFavoriteType(std::string_view s) noexcept;
  * removes it.
  *
  * @param user_path the path of the user, e.g. "/users/123"
- * @param id the id of the album, artist or track
+ * @param id the id of the album, artist, mix or track; it must have
+ * been checked with IsTidalId() or IsTidalMixId()
  */
 TidalRequestSpec
 MakeTidalFavoriteRequest(std::string_view user_path, TidalFavoriteType type,

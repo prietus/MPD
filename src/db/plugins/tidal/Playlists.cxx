@@ -392,6 +392,8 @@ ParseTidalFavoriteType(std::string_view s) noexcept
 		return TidalFavoriteType::ALBUM;
 	else if (s == "artist"sv)
 		return TidalFavoriteType::ARTIST;
+	else if (s == "mix"sv)
+		return TidalFavoriteType::MIX;
 	else if (s == "track"sv)
 		return TidalFavoriteType::TRACK;
 	else
@@ -414,6 +416,14 @@ MakeTidalFavoriteRequest(std::string_view user_path, TidalFavoriteType type,
 		list = "artists"sv;
 		parameter = "artistId"sv;
 		break;
+
+	case TidalFavoriteType::MIX:
+		/* a newer API which does not need the user id */
+		return {
+			"PUT",
+			fmt::format("/v2/favorites/mixes/{}?mixIds={}&onArtifactNotFound=FAIL"sv,
+				    add ? "add"sv : "remove"sv, id),
+		};
 
 	case TidalFavoriteType::TRACK:
 		list = "tracks"sv;
@@ -447,6 +457,11 @@ ListTidalFavorites(TidalCatalog &catalog, TidalFavoriteType type)
 
 	case TidalFavoriteType::ARTIST:
 		for (auto &i : catalog.GetFavoriteArtists())
+			result.emplace_back(std::move(i.id));
+		break;
+
+	case TidalFavoriteType::MIX:
+		for (auto &i : catalog.GetFavoriteMixes())
 			result.emplace_back(std::move(i.id));
 		break;
 

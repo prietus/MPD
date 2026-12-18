@@ -312,6 +312,10 @@ handle_tidalfavorite(Client &, Request args, Response &r)
 				r.Fmt("TIDAL_ARTISTID: {}\n", id);
 				break;
 
+			case TidalFavoriteType::MIX:
+				r.Fmt("TIDAL_MIXID: {}\n", id);
+				break;
+
 			case TidalFavoriteType::TRACK:
 				r.Fmt("file: tidal://track/{}\n", id);
 				break;
@@ -327,7 +331,10 @@ handle_tidalfavorite(Client &, Request args, Response &r)
 		return CommandResult::ERROR;
 	}
 
-	if (args.size() != 3 || !IsTidalId(args[2])) {
+	if (args.size() != 3 ||
+	    !(*type == TidalFavoriteType::MIX
+	      ? IsTidalMixId(args[2])
+	      : IsTidalId(args[2]))) {
 		r.Error(ACK_ERROR_ARG, "Tidal id expected");
 		return CommandResult::ERROR;
 	}
@@ -337,4 +344,30 @@ handle_tidalfavorite(Client &, Request args, Response &r)
 			 *type == TidalFavoriteType::TRACK
 			 ? OnTidalPlaylistModified
 			 : OnTidalDatabaseModified);
+}
+
+CommandResult
+handle_tidalid(Client &, Request args, Response &r)
+{
+	const auto item = ResolveTidalDirectory(args[0]);
+
+	switch (item.type) {
+	case TidalItemId::Type::ALBUM:
+		r.Fmt("TIDAL_ALBUMID: {}\n", item.id);
+		break;
+
+	case TidalItemId::Type::ARTIST:
+		r.Fmt("TIDAL_ARTISTID: {}\n", item.id);
+		break;
+
+	case TidalItemId::Type::MIX:
+		r.Fmt("TIDAL_MIXID: {}\n", item.id);
+		break;
+
+	case TidalItemId::Type::PLAYLIST:
+		r.Fmt("TIDAL_PLAYLISTID: {}\n", item.id);
+		break;
+	}
+
+	return CommandResult::OK;
 }

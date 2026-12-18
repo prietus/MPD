@@ -24,6 +24,13 @@ IsTidalId(std::string_view s) noexcept
 		std::all_of(s.begin(), s.end(), IsDigitASCII);
 }
 
+bool
+IsTidalMixId(std::string_view s) noexcept
+{
+	return !s.empty() && s.size() <= 64 &&
+		std::all_of(s.begin(), s.end(), IsHexDigit);
+}
+
 std::string_view
 ParseTidalTrackUri(std::string_view uri) noexcept
 {

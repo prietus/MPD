@@ -237,6 +237,7 @@ TEST_F(TidalDatabase, Favorites)
 	EXPECT_EQ(ParseTidalFavoriteType("album"sv), TidalFavoriteType::ALBUM);
 	EXPECT_EQ(ParseTidalFavoriteType("artist"sv), TidalFavoriteType::ARTIST);
 	EXPECT_EQ(ParseTidalFavoriteType("track"sv), TidalFavoriteType::TRACK);
+	EXPECT_EQ(ParseTidalFavoriteType("mix"sv), TidalFavoriteType::MIX);
 	EXPECT_FALSE(ParseTidalFavoriteType("albums"sv));
 	EXPECT_FALSE(ParseTidalFavoriteType(""sv));
 
@@ -269,6 +270,29 @@ TEST_F(TidalDatabase, Favorites)
 		EXPECT_EQ(r.path, "/users/9/favorites/artists/4768");
 		EXPECT_TRUE(r.body.empty());
 	}
+
+	{
+		const auto r = MakeTidalFavoriteRequest("/users/9"sv, TidalFavoriteType::MIX,
+							"00ab"sv, true);
+		EXPECT_STREQ(r.method, "PUT");
+		EXPECT_EQ(r.path, "/v2/favorites/mixes/add?mixIds=00ab&onArtifactNotFound=FAIL");
+		EXPECT_TRUE(r.body.empty());
+	}
+
+	{
+		const auto r = MakeTidalFavoriteRequest("/users/9"sv, TidalFavoriteType::MIX,
+							"00ab"sv, false);
+		EXPECT_STREQ(r.method, "PUT");
+		EXPECT_EQ(r.path, "/v2/favorites/mixes/remove?mixIds=00ab&onArtifactNotFound=FAIL");
+	}
+
+	EXPECT_TRUE(IsTidalMixId("0022ed081bc0f608165ce3ac9a891d"sv));
+	EXPECT_TRUE(IsTidalMixId("ABCDEF"sv));
+	EXPECT_FALSE(IsTidalMixId(""sv));
+	EXPECT_FALSE(IsTidalMixId("00ab&x=1"sv));
+	EXPECT_FALSE(IsTidalMixId("../x"sv));
+	EXPECT_FALSE(IsTidalMixId("xyz"sv));
+	EXPECT_FALSE(IsTidalMixId(std::string(65, 'a')));
 }
 
 /**

@@ -58,8 +58,14 @@ CommandResult
 TidalPlaylistRemove(Client &client, const char *name);
 
 /**
- * "tidalfavorite": list or modify the favorite albums, artists and
- * tracks of the user.
+ * "tidalfavorite": list or modify the favorite albums, artists, mixes
+ * and tracks of the user.
  */
 CommandResult
 handle_tidalfavorite(Client &client, Request args, Response &r);
+
+/**
+ * "tidalid": tell what a directory is in Tidal.
+ */
+CommandResult
+handle_tidalid(Client &client, Request args, Response &r);

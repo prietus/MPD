@@ -199,7 +199,8 @@ void
 SimpleDatabase::MountTidal()
 {
 #ifdef ENABLE_TIDAL
-	auto db = CreateMountedTidalDatabase(*main_event_loop, *listener);
+	auto db = CreateMountedTidalDatabase(*main_event_loop, *listener,
+					     tidal_directory);
 	db->Open();
 	Mount(tidal_directory.c_str(), std::move(db));
 #else

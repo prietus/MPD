@@ -27,6 +27,14 @@ bool
 IsTidalId(std::string_view s) noexcept;
 
 /**
+ * Is this the id of a mix (a hexadecimal number) which can be
+ * inserted into a URL?
+ */
+[[gnu::pure]]
+bool
+IsTidalMixId(std::string_view s) noexcept;
+
+/**
  * The parts of a #SongFilter which can be translated to requests to
  * the Tidal API.  It may describe more songs than the filter does;
  * use MatchTidalSong() to check each one.

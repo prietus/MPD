@@ -3,9 +3,26 @@
 
 #pragma once
 
+#include <string>
 #include <string_view>
 
 class TidalCatalog;
+
+/**
+ * Identifies something in Tidal which is shown as a directory.
+ */
+struct TidalItemId {
+	enum class Type {
+		ALBUM,
+		ARTIST,
+		MIX,
+		PLAYLIST,
+	};
+
+	Type type;
+
+	std::string id;
+};
 
 /**
  * Functions for command handlers which need features of Tidal that are
@@ -51,3 +68,15 @@ IsTidalTrack(std::string_view uri) noexcept;
  */
 std::string_view
 ReadTidalCover(std::string_view uri);
+
+/**
+ * Determine what a directory of the database is in Tidal.
+ *
+ * Throws #DatabaseError if it is not an album, artist, mix or
+ * playlist.
+ *
+ * @param uri a URI in the database of MPD, i.e. it includes the name
+ * of the directory in which the "tidal" database is mounted
+ */
+TidalItemId
+ResolveTidalDirectory(std::string_view uri);

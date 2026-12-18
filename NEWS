@@ -11,6 +11,7 @@ ver 0.26 (not yet released)
   - tidal: add command "tidalfavorite" for favorite albums, artists and tracks
   - tidal: add directories "For You", "Explore", "HiRes", "Genres" and "Moods"
   - tidal: add directories "Home" and "Mixes & Radio"
+  - tidal: "tidalfavorite" can save mixes; add command "tidalid"
   - simple: add setting "tidal_directory" to combine local music with Tidal
 * decoder
   - adplug: support seeking

@@ -115,6 +115,7 @@ void
 TidalPlaylistWrite::Invalidate() noexcept
 {
 	cache->Forget("/users/"sv);
+	cache->Forget("/v2/favorites/"sv);
 	if (!id.empty())
 		cache->Forget(fmt::format("/playlists/{}"sv, id));
 

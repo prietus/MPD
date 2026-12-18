@@ -154,9 +154,11 @@ of them:
 - ``list albumartist group tidal_artistid`` lists the favorite artists
   of the user (and the artists of their favorite albums) with their
   ids.
-- ``tidalfavorite add album ID`` (or ``artist``) makes one of them a
-  favorite of the user, see :ref:`tidalfavorite
+- ``tidalfavorite add album ID`` (or ``artist``, ``mix``) makes one
+  of them a favorite of the user, see :ref:`tidalfavorite
   <command_tidalfavorite>`.
+- ``tidalid URI`` tells the id of the album, artist, mix or playlist
+  which a directory shows, see :ref:`tidalid <command_tidalid>`.
 - ``(tidal_albumid == '')`` matches only songs which are not from
   Tidal (if ``tidal_directory`` is used), and
   ``(tidal_albumid != '')`` matches only songs from Tidal.

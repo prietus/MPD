@@ -5,6 +5,8 @@
 
 #include "db/Ptr.hxx"
 
+#include <string_view>
+
 struct DatabasePlugin;
 struct DatabaseSelection;
 class Database;
@@ -20,9 +22,12 @@ extern const DatabasePlugin tidal_db_plugin;
  * other database to be used.
  *
  * @param event_loop the main #EventLoop
+ * @param mount_point the name of the directory in which it will be
+ * mounted
  */
 DatabasePtr
-CreateMountedTidalDatabase(EventLoop &event_loop, DatabaseListener &listener);
+CreateMountedTidalDatabase(EventLoop &event_loop, DatabaseListener &listener,
+			   std::string_view mount_point);
 
 /**
  * Throw #OperationPending if visiting the selected songs needs data

@@ -24,6 +24,7 @@
 #include "tag/Builder.hxx"
 #include "util/Domain.hxx"
 #include "util/RecursiveMap.hxx"
+#include "util/ScopeExit.hxx"
 #include "util/StringSplit.hxx"
 #include "Log.hxx"
 
@@ -176,12 +177,24 @@ class TidalDatabase final : public Database {
 	 */
 	const bool mounted;
 
+	/**
+	 * The name of the directory in which this instance is
+	 * mounted, or empty.
+	 */
+	const std::string mount_point;
+
+	/**
+	 * If set, then Walk() does not visit anything, but stores
+	 * here what the directory is; see Resolve().
+	 */
+	mutable std::optional<TidalItemId> *resolving = nullptr;
+
 public:
 	TidalDatabase(EventLoop &event_loop, DatabaseListener &_listener,
-		      bool _mounted) noexcept
+		      bool _mounted, std::string_view _mount_point={}) noexcept
 		:Database(tidal_db_plugin), listener(_listener),
 		 catalog(event_loop),
-		 mounted(_mounted) {
+		 mounted(_mounted), mount_point(_mount_point) {
 		if (global_tidal_database == nullptr)
 			global_tidal_database = this;
 	}
@@ -194,6 +207,11 @@ public:
 	TidalCatalog &GetCatalog() const noexcept {
 		return catalog;
 	}
+
+	/**
+	 * Implements ResolveTidalDirectory().
+	 */
+	TidalItemId Resolve(std::string_view uri) const;
 
 	static DatabasePtr Create(EventLoop &main_event_loop, EventLoop &,
 				  DatabaseListener &listener,
@@ -275,12 +293,26 @@ private:
 			SongSink *sink) const;
 
 	/**
-	 * @param get_tracks a function which loads the tracks of a
-	 * playlist (or mix) with the given id
+	 * To be called by Walk() when it has arrived at an album,
+	 * artist, mix or playlist.
+	 *
+	 * @return true if this is all the caller wanted to know,
+	 * i.e. nothing shall be visited
+	 */
+	bool Found(TidalItemId::Type type, std::string_view id) const {
+		if (resolving == nullptr)
+			return false;
+
+		*resolving = TidalItemId{type, std::string{id}};
+		return true;
+	}
+
+	/**
+	 * @param mixes are these mixes?
 	 */
 	void WalkPlaylists(std::string_view parent,
 			   std::span<const TidalPlaylist> playlists,
-			   const std::function<std::vector<TidalTrack>(std::string_view)> &get_tracks,
+			   bool mixes,
 			   std::string_view name, bool recursive,
 			   const VisitDirectory &visit_directory,
 			   SongSink *sink) const;
@@ -443,6 +475,9 @@ TidalDatabase::WalkAlbums(std::string_view parent,
 
 	if (!name.empty()) {
 		const auto &album = FindName(albums, std::span<const std::string>{names}, name);
+		if (Found(TidalItemId::Type::ALBUM, album.id))
+			return;
+
 		if (sink != nullptr)
 			sink->Add(catalog.GetAlbumTracks({&album, 1}));
 		return;
@@ -487,6 +522,9 @@ TidalDatabase::WalkArtist(std::string_view path, const TidalArtist &artist,
 			  const VisitDirectory &visit_directory,
 			  SongSink *sink) const
 {
+	if (rest.empty() && Found(TidalItemId::Type::ARTIST, artist.id))
+		return;
+
 	if (const auto [dir, name] = Split(rest, '/'); dir == SINGLES) {
 		WalkAlbums(fmt::format("{}/{}"sv, path, SINGLES),
 			   catalog.GetArtistSingles(artist.id), false,
@@ -526,17 +564,29 @@ TidalDatabase::WalkArtist(std::string_view path, const TidalArtist &artist,
 void
 TidalDatabase::WalkPlaylists(std::string_view parent,
 			     std::span<const TidalPlaylist> playlists,
-			     const std::function<std::vector<TidalTrack>(std::string_view)> &get_tracks,
+			     bool mixes,
 			     std::string_view name, bool recursive,
 			     const VisitDirectory &visit_directory,
 			     SongSink *sink) const
 {
+	const auto get_tracks = [this, mixes](std::string_view id){
+		return mixes
+			? catalog.GetMixTracks(id)
+			: catalog.GetPlaylistTracks(id);
+	};
+
 	const auto names = MakeTidalNames(playlists);
 
 	if (!name.empty()) {
 		const auto &playlist = FindName(playlists,
 						std::span<const std::string>{names},
 						name);
+		if (Found(mixes
+			  ? TidalItemId::Type::MIX
+			  : TidalItemId::Type::PLAYLIST,
+			  playlist.id))
+			return;
+
 		if (sink != nullptr)
 			sink->AddPlaylist(get_tracks(playlist.id));
 		return;
@@ -641,13 +691,13 @@ TidalDatabase::WalkPageModule(std::string_view parent,
 
 	case Type::PLAYLISTS:
 		WalkPlaylists(parent, module.playlists,
-			      [this](auto id){ return catalog.GetPlaylistTracks(id); },
+			      false,
 			      rest, recursive, visit_directory, sink);
 		break;
 
 	case Type::MIXES:
 		WalkPlaylists(parent, module.playlists,
-			      [this](auto id){ return catalog.GetMixTracks(id); },
+			      true,
 			      rest, recursive, visit_directory, sink);
 		break;
 
@@ -751,6 +801,13 @@ TidalDatabase::WalkMixed(std::string_view parent,
 	if (!in_child.empty())
 		ThrowNotFound("No such directory");
 
+	if (entry.type == Type::ALBUMS
+	    ? Found(TidalItemId::Type::ALBUM, module.albums[entry.index].id)
+	    : entry.type == Type::PLAYLISTS
+	    ? Found(TidalItemId::Type::PLAYLIST, module.playlists[entry.index].id)
+	    : Found(TidalItemId::Type::MIX, module.mixes[entry.index].id))
+		return;
+
 	if (sink == nullptr)
 		return;
 
@@ -832,6 +889,33 @@ TidalDatabase::WalkPage(std::string_view parent, TidalPage page,
 		       recursive, visit_directory, sink);
 }
 
+TidalItemId
+TidalDatabase::Resolve(std::string_view uri) const
+{
+	if (!mount_point.empty()) {
+		if (!uri.starts_with(mount_point))
+			ThrowNotFound("Not a directory of Tidal");
+
+		uri.remove_prefix(mount_point.size());
+		if (!uri.starts_with('/'))
+			ThrowNotFound("Not a directory of Tidal");
+
+		uri.remove_prefix(1);
+	}
+
+	std::optional<TidalItemId> result;
+
+	resolving = &result;
+	AtScopeExit(this) { resolving = nullptr; };
+
+	Walk(uri, false, {}, nullptr);
+
+	if (!result)
+		ThrowNotFound("Not an album, artist, mix or playlist");
+
+	return std::move(*result);
+}
+
 void
 TidalDatabase::Walk(std::string_view uri, bool recursive,
 		    const VisitDirectory &visit_directory,
@@ -864,23 +948,26 @@ TidalDatabase::Walk(std::string_view uri, bool recursive,
 			    rest, recursive, visit_directory, sink);
 	} else if (top == MIXES) {
 		WalkPlaylists(MIXES, catalog.GetMixes(),
-			      [this](auto id){ return catalog.GetMixTracks(id); },
+			      true,
 			      rest, recursive, visit_directory, sink);
 	} else if (top == HOME) {
 		WalkPage(HOME, catalog.GetHome(), rest,
 			 recursive, visit_directory, sink);
 	} else if (top == MIXES_AND_RADIO) {
 		WalkPlaylists(MIXES_AND_RADIO, catalog.GetFavoriteMixes(),
-			      [this](auto id){ return catalog.GetMixTracks(id); },
+			      true,
 			      rest, recursive, visit_directory, sink);
 	} else if (top == NEW_RELEASES) {
 		WalkAlbums(NEW_RELEASES, catalog.GetNewReleases(), true,
 			   rest, recursive, visit_directory, sink);
 	} else if (top == PLAYLISTS) {
 		WalkPlaylists(PLAYLISTS, catalog.GetPlaylists(),
-			      [this](auto id){ return catalog.GetPlaylistTracks(id); },
+			      false,
 			      rest, recursive, visit_directory, sink);
 	} else if (top == ALBUM && IsTidalId(rest)) {
+		if (Found(TidalItemId::Type::ALBUM, rest))
+			return;
+
 		if (sink != nullptr) {
 			const auto album = catalog.GetAlbum(rest);
 			sink->Add(catalog.GetAlbumTracks({&album, 1}));
@@ -1268,9 +1355,11 @@ const DatabasePlugin tidal_db_plugin = {
 };
 
 DatabasePtr
-CreateMountedTidalDatabase(EventLoop &event_loop, DatabaseListener &listener)
+CreateMountedTidalDatabase(EventLoop &event_loop, DatabaseListener &listener,
+			   std::string_view mount_point)
 {
-	return std::make_unique<TidalDatabase>(event_loop, listener, true);
+	return std::make_unique<TidalDatabase>(event_loop, listener, true,
+					       mount_point);
 }
 
 void
@@ -1298,6 +1387,15 @@ GetTidalCatalog() noexcept
 	return global_tidal_database != nullptr
 		? &global_tidal_database->GetCatalog()
 		: nullptr;
+}
+
+TidalItemId
+ResolveTidalDirectory(std::string_view uri)
+{
+	if (global_tidal_database == nullptr)
+		ThrowNotFound("No Tidal database");
+
+	return global_tidal_database->Resolve(uri);
 }
 
 bool
