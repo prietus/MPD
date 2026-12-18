@@ -13,6 +13,7 @@
 #include "song/StringFilter.hxx"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <array>
 #include <random>
@@ -301,6 +302,98 @@ ApplyChanges(std::vector<std::string> list,
 	}
 
 	return list;
+}
+
+TEST_F(TidalDatabase, PagePath)
+{
+	EXPECT_TRUE(IsValidTidalPagePath("pages/explore"));
+	EXPECT_TRUE(IsValidTidalPagePath("pages/genre_hip_hop"));
+	EXPECT_TRUE(IsValidTidalPagePath("pages/data/f2cd0c7e-9d51-4e10-bb8c-6ca14990d4ca"));
+
+	EXPECT_FALSE(IsValidTidalPagePath(""));
+	EXPECT_FALSE(IsValidTidalPagePath("pages/"));
+	EXPECT_FALSE(IsValidTidalPagePath("pages"));
+	EXPECT_FALSE(IsValidTidalPagePath("users/1/favorites"));
+	EXPECT_FALSE(IsValidTidalPagePath("/pages/explore"));
+	EXPECT_FALSE(IsValidTidalPagePath("pages/../users"));
+	EXPECT_FALSE(IsValidTidalPagePath("pages//explore"));
+	EXPECT_FALSE(IsValidTidalPagePath("pages/explore?limit=1"));
+	EXPECT_FALSE(IsValidTidalPagePath("pages/a b"));
+	EXPECT_FALSE(IsValidTidalPagePath("https://example.com/pages/x"));
+}
+
+TEST_F(TidalDatabase, Page)
+{
+	using Type = TidalPageModule::Type;
+
+	const auto page = ParseTidalPage(nlohmann::json::parse(R"({
+"title": "Example",
+"rows": [
+ {"modules": [{"type": "FEATURED_PROMOTIONS", "title": "Featured", "items": [{"type": "ALBUM"}]}]},
+ {"modules": [{"type": "MIX_LIST", "title": "Custom mixes", "pagedList": {
+   "dataApiPath": "pages/data/a", "totalNumberOfItems": 2,
+   "items": [{"id": "001", "title": "Daily"}, {"id": "002", "title": "Videos", "mixType": "VIDEO_DAILY_MIX"}]}}]},
+ {"modules": [{"type": "MIX_LIST", "title": "Custom mixes", "pagedList": {
+   "dataApiPath": "pages/data/b", "totalNumberOfItems": 7,
+   "items": [{"id": "003", "title": "My Mix 1"}]}}]},
+ {"modules": [{"type": "VIDEO_LIST", "title": "Videos", "pagedList": {"items": [{"id": 5}]}}]},
+ {"modules": [{"type": "ALBUM_LIST", "title": "", "pagedList": {
+   "dataApiPath": "pages/data/c", "totalNumberOfItems": 1,
+   "items": [{"id": 77, "title": "Low", "releaseDate": "1977-01-14",
+              "artists": [{"id": 9, "name": "David Bowie"}]},
+             {"title": "no id"}]}}]},
+ {"modules": [{"type": "PLAYLIST_LIST", "title": "Essentials", "pagedList": {
+   "dataApiPath": "../evil", "totalNumberOfItems": 30,
+   "items": [{"uuid": "ee3d10fd-b598-4d69-85ec-1054b8892541", "title": "Blues"}]}}]},
+ {"modules": [{"type": "ARTIST_LIST", "title": "Nobody", "pagedList": {"items": []}}]},
+ {"modules": [{"type": "TRACK_LIST", "title": "No list"}]},
+ {},
+ {"modules": [{"type": "PAGE_LINKS_CLOUD", "title": "Genres", "pagedList": {"items": [
+   {"title": "Blues", "apiPath": "pages/genre_blues"},
+   {"title": "Evil", "apiPath": "pages/x?y=z"},
+   {"title": "Videos", "apiPath": "pages/videos"},
+   {"title": "No path"}]}}]}
+]})"));
+
+	ASSERT_EQ(page.modules.size(), 4u);
+
+	/* both rows of mixes, without the videos */
+	const auto &mixes = page.modules[0];
+	EXPECT_EQ(mixes.type, Type::MIXES);
+	EXPECT_EQ(mixes.title, "Custom mixes");
+	ASSERT_EQ(mixes.playlists.size(), 2u);
+	EXPECT_EQ(mixes.playlists[0].id, "001");
+	EXPECT_EQ(mixes.playlists[0].title, "Daily");
+	EXPECT_EQ(mixes.playlists[1].id, "003");
+	EXPECT_EQ(mixes.data_paths, (std::vector<std::string>{"pages/data/a", "pages/data/b"}));
+	EXPECT_TRUE(mixes.incomplete);
+
+	const auto &albums = page.modules[1];
+	EXPECT_EQ(albums.type, Type::ALBUMS);
+	EXPECT_TRUE(albums.title.empty());
+	ASSERT_EQ(albums.albums.size(), 1u);
+	EXPECT_EQ(albums.albums[0].id, "77");
+	EXPECT_EQ(albums.albums[0].artist.name, "David Bowie");
+	EXPECT_FALSE(albums.incomplete);
+
+	/* a list without a (valid) path can't be completed */
+	const auto &playlists = page.modules[2];
+	EXPECT_EQ(playlists.type, Type::PLAYLISTS);
+	ASSERT_EQ(playlists.playlists.size(), 1u);
+	EXPECT_EQ(playlists.playlists[0].id, "ee3d10fd-b598-4d69-85ec-1054b8892541");
+	EXPECT_TRUE(playlists.data_paths.empty());
+	EXPECT_FALSE(playlists.incomplete);
+
+	const auto &links = page.modules[3];
+	EXPECT_EQ(links.type, Type::LINKS);
+	EXPECT_EQ(links.title, "Genres");
+	ASSERT_EQ(links.playlists.size(), 1u);
+	EXPECT_EQ(links.playlists[0].id, "pages/genre_blues");
+	EXPECT_EQ(links.playlists[0].title, "Blues");
+
+	/* not a page */
+	EXPECT_ANY_THROW(ParseTidalPage(nlohmann::json::parse(R"({"items": []})")));
+	EXPECT_TRUE(ParseTidalPage(nlohmann::json::parse(R"({"rows": []})")).modules.empty());
 }
 
 TEST_F(TidalDatabase, PlaylistEditCoalesce)

@@ -59,6 +59,68 @@ struct TidalTrack {
 };
 
 /**
+ * A titled list on one of Tidal's pages (e.g. "Explore"): all of its
+ * items are of the same kind.
+ */
+struct TidalPageModule {
+	enum class Type {
+		ALBUMS,
+		ARTISTS,
+		PLAYLISTS,
+		MIXES,
+		TRACKS,
+
+		/**
+		 * Links to other pages; they are stored in #playlists,
+		 * and the "id" is the API path of the page.
+		 */
+		LINKS,
+	};
+
+	Type type;
+
+	/**
+	 * May be empty.
+	 */
+	std::string title;
+
+	std::vector<TidalAlbum> albums;
+	std::vector<TidalArtist> artists;
+	std::vector<TidalPlaylist> playlists;
+	std::vector<TidalTrack> tracks;
+
+	/**
+	 * The API paths of the complete lists.
+	 */
+	std::vector<std::string> data_paths;
+
+	/**
+	 * Is the above only the beginning of the list?  See
+	 * TidalCatalog::CompletePageModule().
+	 */
+	bool incomplete = false;
+};
+
+struct TidalPage {
+	std::vector<TidalPageModule> modules;
+};
+
+/**
+ * Is this a path of a page which can be inserted into a URL?
+ */
+[[gnu::pure]]
+bool
+IsValidTidalPagePath(std::string_view path) noexcept;
+
+/**
+ * Parse a page from the Tidal API, see TidalCatalog::GetPage().
+ *
+ * Throws on error.
+ */
+TidalPage
+ParseTidalPage(const nlohmann::json &j);
+
+/**
  * The contents of a playlist, with everything needed to modify it.
  */
 struct TidalPlaylistContents {
@@ -170,6 +232,20 @@ public:
 	 * fail to load are skipped, unless all of them fail.
 	 */
 	std::vector<TidalTrack> GetAlbumTracks(std::span<const TidalAlbum> albums);
+
+	/**
+	 * Load one of Tidal's pages, e.g. "pages/explore".  Modules
+	 * with the same title are merged, and those which MPD can't
+	 * use (e.g. videos) are omitted.
+	 *
+	 * @param api_path the path as it appears in links to pages
+	 */
+	TidalPage GetPage(std::string_view api_path);
+
+	/**
+	 * Load the rest of the items if the module is incomplete.
+	 */
+	void CompletePageModule(TidalPageModule &module);
 
 	/**
 	 * Look up an album by its numeric id.

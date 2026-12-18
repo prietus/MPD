@@ -455,6 +455,238 @@ TidalCatalog::GetTrackRadio(std::string_view track_id)
 	return ParseTracks(GetItems(j));
 }
 
+/**
+ * Pages are localized; this must be specified.
+ */
+static constexpr auto PAGE_PARAMETERS = "deviceType=BROWSER&locale=en_US"sv;
+
+/**
+ * Do not load more than this number of items of a list on a page.
+ */
+static constexpr std::size_t MAX_PAGE_ITEMS = 300;
+
+/**
+ * Tidal does not allow larger pages here.
+ */
+static constexpr std::size_t PAGE_DATA_PAGE_SIZE = 50;
+
+/**
+ * API paths come from the server and are inserted into URLs,
+ * therefore be strict.
+ */
+bool
+IsValidTidalPagePath(std::string_view path) noexcept
+{
+	return path.starts_with("pages/"sv) && path.size() > 6 &&
+		path.find("//"sv) == path.npos &&
+		std::all_of(path.begin(), path.end(), [](char ch){
+			return IsAlphaNumericASCII(ch) || ch == '-' ||
+				ch == '_' || ch == '/';
+		});
+}
+
+static bool
+ParsePageModuleType(std::string_view s, TidalPageModule::Type &type) noexcept
+{
+	using Type = TidalPageModule::Type;
+
+	if (s == "ALBUM_LIST"sv)
+		type = Type::ALBUMS;
+	else if (s == "ARTIST_LIST"sv)
+		type = Type::ARTISTS;
+	else if (s == "PLAYLIST_LIST"sv)
+		type = Type::PLAYLISTS;
+	else if (s == "MIX_LIST"sv)
+		type = Type::MIXES;
+	else if (s == "TRACK_LIST"sv)
+		type = Type::TRACKS;
+	else if (s == "PAGE_LINKS"sv || s == "PAGE_LINKS_CLOUD"sv)
+		type = Type::LINKS;
+	else
+		/* e.g. videos, articles, promotions */
+		return false;
+
+	return true;
+}
+
+/**
+ * Append the items of a list on a page to the module.
+ */
+static void
+ParsePageItems(TidalPageModule &module, std::span<const nlohmann::json> items)
+{
+	using Type = TidalPageModule::Type;
+
+	const auto append = [](auto &dest, auto &&src){
+		for (auto &i : src)
+			dest.emplace_back(std::move(i));
+	};
+
+	switch (module.type) {
+	case Type::ALBUMS:
+		append(module.albums, ParseAlbums(items));
+		break;
+
+	case Type::ARTISTS:
+		append(module.artists, ParseArtists(items));
+		break;
+
+	case Type::PLAYLISTS:
+		append(module.playlists, ParseItems(items, [](const auto &i){
+			return TidalPlaylist{
+				i.at("uuid"sv).template get<std::string>(),
+				std::string{GetString(i, "title"sv)},
+			};
+		}));
+		break;
+
+	case Type::MIXES:
+		for (const auto &i : items) {
+			/* MPD can't play videos */
+			if (!i.is_object() ||
+			    GetString(i, "mixType"sv).starts_with("VIDEO"sv))
+				continue;
+
+			if (const auto id = GetString(i, "id"sv); !id.empty())
+				module.playlists.push_back({
+					std::string{id},
+					std::string{GetString(i, "title"sv)},
+				});
+		}
+		break;
+
+	case Type::TRACKS:
+		append(module.tracks, ParseTracks(items));
+		break;
+
+	case Type::LINKS:
+		for (const auto &i : items) {
+			if (!i.is_object())
+				continue;
+
+			const auto path = GetString(i, "apiPath"sv);
+			if (IsValidTidalPagePath(path) &&
+			    /* MPD can't play videos */
+			    path != "pages/videos"sv)
+				module.playlists.push_back({
+					std::string{path},
+					std::string{GetString(i, "title"sv)},
+				});
+		}
+		break;
+	}
+}
+
+[[gnu::pure]]
+static bool
+IsEmpty(const TidalPageModule &module) noexcept
+{
+	return module.albums.empty() && module.artists.empty() &&
+		module.playlists.empty() && module.tracks.empty();
+}
+
+TidalPage
+TidalCatalog::GetPage(std::string_view api_path)
+{
+	if (!IsValidTidalPagePath(api_path))
+		throw std::invalid_argument{"Malformed page path"};
+
+	return ParseTidalPage(Load(fmt::format("/{}?{}"sv, api_path, PAGE_PARAMETERS)));
+}
+
+TidalPage
+ParseTidalPage(const nlohmann::json &j)
+{
+	TidalPage page;
+
+	for (const auto &row : j.at("rows"sv)) {
+		if (!row.is_object())
+			continue;
+
+		const auto modules = row.find("modules"sv);
+		if (modules == row.end() || !modules->is_array())
+			continue;
+
+		for (const auto &m : *modules) {
+			TidalPageModule module;
+			if (!m.is_object() ||
+			    !ParsePageModuleType(GetString(m, "type"sv), module.type))
+				continue;
+
+			const auto list = m.find("pagedList"sv);
+			if (list == m.end() || !list->is_object())
+				continue;
+
+			if (const auto i = list->find("items"sv);
+			    i == list->end() || !i->is_array())
+				continue;
+
+			module.title = GetString(m, "title"sv);
+
+			const auto items = GetItems(*list);
+			ParsePageItems(module, items);
+
+			if (const auto data_path = GetString(*list, "dataApiPath"sv);
+			    IsValidTidalPagePath(data_path)) {
+				module.data_paths.emplace_back(data_path);
+				module.incomplete = GetTotal(*list) > items.size();
+			}
+
+			if (IsEmpty(module))
+				continue;
+
+			/* e.g. two rows of "Custom mixes" */
+			const auto same = std::find_if(page.modules.begin(), page.modules.end(), [&module](const auto &i){
+				return i.type == module.type && i.title == module.title;
+			});
+
+			if (same == page.modules.end()) {
+				page.modules.emplace_back(std::move(module));
+				continue;
+			}
+
+			for (auto &i : module.albums)
+				same->albums.emplace_back(std::move(i));
+			for (auto &i : module.artists)
+				same->artists.emplace_back(std::move(i));
+			for (auto &i : module.playlists)
+				same->playlists.emplace_back(std::move(i));
+			for (auto &i : module.tracks)
+				same->tracks.emplace_back(std::move(i));
+			for (auto &i : module.data_paths)
+				same->data_paths.emplace_back(std::move(i));
+			same->incomplete = same->incomplete || module.incomplete;
+		}
+	}
+
+	return page;
+}
+
+void
+TidalCatalog::CompletePageModule(TidalPageModule &module)
+{
+	if (!module.incomplete)
+		return;
+
+	/* load everything before modifying the module, because this
+	   may throw OperationPending */
+	std::vector<std::vector<nlohmann::json>> lists;
+	lists.reserve(module.data_paths.size());
+	for (const auto &i : module.data_paths)
+		lists.emplace_back(LoadItems(fmt::format("/{}?{}"sv, i, PAGE_PARAMETERS),
+					     MAX_PAGE_ITEMS, PAGE_DATA_PAGE_SIZE));
+
+	module.albums.clear();
+	module.artists.clear();
+	module.playlists.clear();
+	module.tracks.clear();
+
+	for (const auto &i : lists)
+		ParsePageItems(module, i);
+
+	module.incomplete = false;
+}
+
 static constexpr auto FEED_PATH = "/v2/feed/activities?limit=100&locale=en_US&deviceType=BROWSER"sv;
 
 /**
