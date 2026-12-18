@@ -59,15 +59,20 @@ struct TidalTrack {
 };
 
 /**
- * A titled list on one of Tidal's pages (e.g. "Explore"): all of its
- * items are of the same kind.
+ * A titled list on one of Tidal's pages (e.g. "Explore").
  */
 struct TidalPageModule {
 	enum class Type {
 		ALBUMS,
 		ARTISTS,
 		PLAYLISTS,
+
+		/**
+		 * Mixes; they are stored in #playlists, unless the
+		 * type of the module is #MIXED.
+		 */
 		MIXES,
+
 		TRACKS,
 
 		/**
@@ -75,6 +80,27 @@ struct TidalPageModule {
 		 * and the "id" is the API path of the page.
 		 */
 		LINKS,
+
+		/**
+		 * Items of several kinds; #order tells their order.
+		 */
+		MIXED,
+	};
+
+	/**
+	 * Refers to an item of a #MIXED module.
+	 */
+	struct Entry {
+		/**
+		 * The kind of this item, which tells the list it is
+		 * in; never #TRACKS, #LINKS or #MIXED.
+		 */
+		Type type;
+
+		/**
+		 * The index in that list.
+		 */
+		std::size_t index;
 	};
 
 	Type type;
@@ -90,9 +116,31 @@ struct TidalPageModule {
 	std::vector<TidalTrack> tracks;
 
 	/**
+	 * Only in a #MIXED module.
+	 */
+	std::vector<TidalPlaylist> mixes;
+
+	/**
+	 * Only in a #MIXED module: all items except the tracks.
+	 */
+	std::vector<Entry> order;
+
+	/**
+	 * Does each item of the list tell its kind?  Then the
+	 * complete list may contain other kinds than its beginning.
+	 */
+	bool typed = false;
+
+	/**
 	 * The API paths of the complete lists.
 	 */
 	std::vector<std::string> data_paths;
+
+	/**
+	 * The API path (and query) of the complete list of a module
+	 * of the "home" page, or empty.
+	 */
+	std::string view_all;
 
 	/**
 	 * Is the above only the beginning of the list?  See
@@ -119,6 +167,25 @@ IsValidTidalPagePath(std::string_view path) noexcept;
  */
 TidalPage
 ParseTidalPage(const nlohmann::json &j);
+
+/**
+ * Parse the "home" page, which has a format of its own, see
+ * TidalCatalog::GetHome().
+ *
+ * Throws on error.
+ */
+TidalPage
+ParseTidalHome(const nlohmann::json &j);
+
+/**
+ * Parse the user's favorite mixes, see
+ * TidalCatalog::GetFavoriteMixes().
+ *
+ * @param cursor is set to the cursor of the next page, or cleared if
+ * this is the last one
+ */
+std::vector<TidalPlaylist>
+ParseTidalFavoriteMixes(const nlohmann::json &j, std::string &cursor);
 
 /**
  * The contents of a playlist, with everything needed to modify it.
@@ -243,9 +310,21 @@ public:
 	TidalPage GetPage(std::string_view api_path);
 
 	/**
+	 * Load the "home" page with recommendations for the user.  If
+	 * it is not available, the page with the same name which is
+	 * the same for all users is returned instead.
+	 */
+	TidalPage GetHome();
+
+	/**
 	 * Load the rest of the items if the module is incomplete.
 	 */
 	void CompletePageModule(TidalPageModule &module);
+
+	/**
+	 * The mixes and radios which the user has saved.
+	 */
+	std::vector<TidalPlaylist> GetFavoriteMixes();
 
 	/**
 	 * Look up an album by its numeric id.

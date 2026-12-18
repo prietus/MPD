@@ -10,6 +10,7 @@ ver 0.26 (not yet released)
   - tidal: add tags "TIDAL_ALBUMID" and "TIDAL_ARTISTID", directories "Album/ID" and "Artist/ID"
   - tidal: add command "tidalfavorite" for favorite albums, artists and tracks
   - tidal: add directories "For You", "Explore", "HiRes", "Genres" and "Moods"
+  - tidal: add directories "Home" and "Mixes & Radio"
   - simple: add setting "tidal_directory" to combine local music with Tidal
 * decoder
   - adplug: support seeking

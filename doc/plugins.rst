@@ -106,13 +106,15 @@ directory, use the ``simple`` plugin with the setting
 - :file:`Mixes` contains the mixes which Tidal has generated for the
   user, and :file:`New Releases` contains new albums of their favorite
   artists.
-- :file:`For You`, :file:`Explore`, :file:`HiRes`, :file:`Genres` and
-  :file:`Moods` show Tidal's pages of the same name: each list on a
-  page (e.g. "New Albums") is a directory with albums, artists,
-  playlists, mixes or tracks, and each link to another page (e.g. a
-  genre or a decade) is a directory as well. Videos and articles
-  are omitted. The names of these directories come from Tidal (in
-  English) and change from time to time.
+- :file:`Home`, :file:`For You`, :file:`Explore`, :file:`HiRes`,
+  :file:`Genres` and :file:`Moods` show Tidal's pages of the same
+  name: each list on a page (e.g. "New Albums") is a directory with
+  albums, artists, playlists, mixes or tracks, and each link to
+  another page (e.g. a genre or a decade) is a directory as well.
+  Videos and articles are omitted. The names of these directories
+  come from Tidal (in English) and change from time to time.
+- :file:`Mixes & Radio` contains the mixes and radios which the user
+  has saved.
 - The directory :file:`Track Radio/ID` (which is not listed)
   contains songs similar to the track with the given id, e.g. ``mpc
   add "Tidal/Track Radio/59727857"``.

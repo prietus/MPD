@@ -396,6 +396,145 @@ TEST_F(TidalDatabase, Page)
 	EXPECT_TRUE(ParseTidalPage(nlohmann::json::parse(R"({"rows": []})")).modules.empty());
 }
 
+TEST_F(TidalDatabase, PageMixed)
+{
+	using Type = TidalPageModule::Type;
+
+	const auto page = ParseTidalPage(nlohmann::json::parse(R"({
+"rows": [
+ {"modules": [{"type": "MIXED_TYPES_LIST", "title": "Mixed", "pagedList": {
+   "dataApiPath": "pages/data/a", "totalNumberOfItems": 9,
+   "items": [
+    {"type": "PLAYLIST", "item": {"uuid": "ee3d10fd-b598-4d69-85ec-1054b8892541", "title": "Blues"}},
+    {"type": "ALBUM", "item": {"id": 77, "title": "Low"}},
+    {"type": "VIDEO", "item": {"id": 5, "title": "Video"}},
+    {"type": "MIX", "item": {"id": "001", "title": "Daily"}},
+    {"type": "ARTIST", "item": {"id": 9, "name": "David Bowie"}},
+    {"type": "ALBUM", "item": {"title": "no id"}},
+    {"type": "ALBUM"}
+   ]}}]},
+ {"modules": [{"type": "MIXED_TYPES_LIST", "title": "Mixed", "pagedList": {
+   "items": [{"type": "ALBUM", "item": {"id": 78, "title": "Heroes"}}]}}]}
+]})"));
+
+	ASSERT_EQ(page.modules.size(), 2u);
+
+	const auto &mixed = page.modules[0];
+	EXPECT_EQ(mixed.type, Type::MIXED);
+	EXPECT_TRUE(mixed.typed);
+	EXPECT_TRUE(mixed.incomplete);
+	ASSERT_EQ(mixed.albums.size(), 1u);
+	ASSERT_EQ(mixed.artists.size(), 1u);
+	ASSERT_EQ(mixed.playlists.size(), 1u);
+	ASSERT_EQ(mixed.mixes.size(), 1u);
+	EXPECT_EQ(mixed.mixes[0].id, "001");
+
+	ASSERT_EQ(mixed.order.size(), 4u);
+	EXPECT_EQ(mixed.order[0].type, Type::PLAYLISTS);
+	EXPECT_EQ(mixed.order[1].type, Type::ALBUMS);
+	EXPECT_EQ(mixed.order[2].type, Type::MIXES);
+	EXPECT_EQ(mixed.order[3].type, Type::ARTISTS);
+	for (const auto &i : mixed.order)
+		EXPECT_EQ(i.index, 0u);
+
+	/* only one kind: a plain list, but not merged with the other
+	   one of the same name */
+	const auto &albums = page.modules[1];
+	EXPECT_EQ(albums.type, Type::ALBUMS);
+	EXPECT_TRUE(albums.typed);
+	EXPECT_TRUE(albums.order.empty());
+	ASSERT_EQ(albums.albums.size(), 1u);
+	EXPECT_EQ(albums.albums[0].title, "Heroes");
+}
+
+TEST_F(TidalDatabase, Home)
+{
+	using Type = TidalPageModule::Type;
+
+	const auto page = ParseTidalHome(nlohmann::json::parse(R"({
+"items": [
+ {"type": "SHORTCUT_LIST", "title": "Shortcuts", "items": [
+   {"type": "DEEP_LINK", "data": {"id": "x", "title": "Rewind", "url": "https://example.com/"}}]},
+ {"type": "HORIZONTAL_LIST", "title": "Custom mixes", "viewAll": "home/pages/DAILY_MIXES/view-all", "items": [
+   {"type": "MIX", "data": {"id": "001", "type": "DAILY_MIX", "titleTextInfo": {"text": "My Mix 1"}}},
+   {"type": "MIX", "data": {"id": "002", "type": "VIDEO_DAILY_MIX", "titleTextInfo": {"text": "Videos"}}},
+   null]},
+ {"type": "HORIZONTAL_LIST", "title": "Classic Rock & more",
+  "viewAll": "home/pages/BASED_ON_YOUR_INTERESTS_1/view-all?itemId=classic%20rock&rankingToken=6307536040", "items": [
+   {"type": "ARTIST", "data": {"id": 16139, "name": "Eagles"}},
+   {"type": "PLAYLIST", "data": {"uuid": "3fbb2452-04d8-4624-8bc3-ee08d337788e", "id": 1, "title": "Live Classics"}},
+   {"type": "ALBUM", "data": {"id": 77, "title": "Low", "artists": [{"id": 9, "name": "David Bowie"}]}},
+   {"type": "PLAYLIST", "data": {"title": "no uuid"}}]},
+ {"type": "HORIZONTAL_LIST", "title": "Evil", "viewAll": "home/pages/x/view-all?a=b#c", "items": [
+   {"type": "ALBUM", "data": {"id": 78, "title": "Heroes"}}]},
+ {"type": "HORIZONTAL_LIST", "title": "Elsewhere", "viewAll": "users/1/view-all", "items": [
+   {"type": "ARTIST", "data": {"id": 9, "name": "David Bowie"}}]},
+ {"type": "TRACK_LIST", "title": "No items"},
+ "garbage"
+]})"));
+
+	ASSERT_EQ(page.modules.size(), 4u);
+
+	const auto &mixes = page.modules[0];
+	EXPECT_EQ(mixes.type, Type::MIXES);
+	EXPECT_EQ(mixes.title, "Custom mixes");
+	ASSERT_EQ(mixes.playlists.size(), 1u);
+	EXPECT_EQ(mixes.playlists[0].id, "001");
+	EXPECT_EQ(mixes.playlists[0].title, "My Mix 1");
+	EXPECT_TRUE(mixes.mixes.empty());
+	EXPECT_EQ(mixes.view_all, "home/pages/DAILY_MIXES/view-all");
+	EXPECT_TRUE(mixes.incomplete);
+
+	const auto &mixed = page.modules[1];
+	EXPECT_EQ(mixed.type, Type::MIXED);
+	ASSERT_EQ(mixed.order.size(), 3u);
+	EXPECT_EQ(mixed.order[0].type, Type::ARTISTS);
+	EXPECT_EQ(mixed.order[1].type, Type::PLAYLISTS);
+	EXPECT_EQ(mixed.order[2].type, Type::ALBUMS);
+	EXPECT_EQ(mixed.playlists[0].id, "3fbb2452-04d8-4624-8bc3-ee08d337788e");
+	EXPECT_EQ(mixed.albums[0].artist.name, "David Bowie");
+	EXPECT_EQ(mixed.view_all, "home/pages/BASED_ON_YOUR_INTERESTS_1/view-all?itemId=classic%20rock&rankingToken=6307536040");
+
+	/* paths which must not be inserted into a URL */
+	for (const auto i : {2, 3}) {
+		EXPECT_TRUE(page.modules[i].view_all.empty());
+		EXPECT_FALSE(page.modules[i].incomplete);
+	}
+
+	EXPECT_EQ(page.modules[2].type, Type::ALBUMS);
+	EXPECT_EQ(page.modules[3].type, Type::ARTISTS);
+
+	/* the other format */
+	EXPECT_ANY_THROW(ParseTidalHome(nlohmann::json::parse(R"({"rows": []})")));
+}
+
+TEST_F(TidalDatabase, FavoriteMixes)
+{
+	std::string cursor = "old";
+
+	const auto mixes = ParseTidalFavoriteMixes(nlohmann::json::parse(R"({
+"cursor": "abc",
+"items": [
+ {"id": "001", "mixType": "ARTIST_MIX", "title": "Eagles", "subTitle": "Artist Radio"},
+ {"id": "002", "mixType": "VIDEO_DAILY_MIX", "title": "Videos"},
+ {"id": "003", "titleTextInfo": {"text": "My Mix 1"}},
+ {"type": "MIX", "data": {"id": "004", "title": "Wrapped"}},
+ {"title": "no id"},
+ 7
+]})"), cursor);
+
+	EXPECT_EQ(cursor, "abc");
+	ASSERT_EQ(mixes.size(), 3u);
+	EXPECT_EQ(mixes[0].id, "001");
+	EXPECT_EQ(mixes[0].title, "Eagles");
+	EXPECT_EQ(mixes[1].id, "003");
+	EXPECT_EQ(mixes[1].title, "My Mix 1");
+	EXPECT_EQ(mixes[2].id, "004");
+
+	EXPECT_TRUE(ParseTidalFavoriteMixes(nlohmann::json::parse(R"({"cursor": null, "items": []})"), cursor).empty());
+	EXPECT_TRUE(cursor.empty());
+}
+
 TEST_F(TidalDatabase, PlaylistEditCoalesce)
 {
 	/* "x" is not visible */

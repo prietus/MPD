@@ -46,7 +46,9 @@ static constexpr auto EXPLORE = "Explore"sv;
 static constexpr auto FOR_YOU = "For You"sv;
 static constexpr auto GENRES = "Genres"sv;
 static constexpr auto HIRES = "HiRes"sv;
+static constexpr auto HOME = "Home"sv;
 static constexpr auto MIXES = "Mixes"sv;
+static constexpr auto MIXES_AND_RADIO = "Mixes & Radio"sv;
 static constexpr auto MOODS = "Moods"sv;
 static constexpr auto NEW_RELEASES = "New Releases"sv;
 static constexpr auto PLAYLISTS = "Playlists"sv;
@@ -293,6 +295,20 @@ private:
 		      std::string_view rest, bool recursive,
 		      const VisitDirectory &visit_directory,
 		      SongSink *sink) const;
+
+	void WalkPage(std::string_view parent, TidalPage page,
+		      std::string_view rest, bool recursive,
+		      const VisitDirectory &visit_directory,
+		      SongSink *sink) const;
+
+	/**
+	 * Visit a list with items of several kinds.
+	 */
+	void WalkMixed(std::string_view parent,
+		       const TidalPageModule &module,
+		       std::string_view rest, bool recursive,
+		       const VisitDirectory &visit_directory,
+		       SongSink *sink) const;
 
 	void WalkPageModule(std::string_view parent,
 			    const TidalPageModule &module,
@@ -559,6 +575,7 @@ GetDefaultTitle(TidalPageModule::Type type) noexcept
 		return "Tracks"sv;
 
 	case Type::LINKS:
+	case Type::MIXED:
 		break;
 	}
 
@@ -646,6 +663,109 @@ TidalDatabase::WalkPageModule(std::string_view parent,
 		WalkPageLinks(parent, module.playlists,
 			      rest, recursive, visit_directory, sink);
 		break;
+
+	case Type::MIXED:
+		WalkMixed(parent, module,
+			  rest, recursive, visit_directory, sink);
+		break;
+	}
+}
+
+void
+TidalDatabase::WalkMixed(std::string_view parent,
+			 const TidalPageModule &module,
+			 std::string_view rest, bool recursive,
+			 const VisitDirectory &visit_directory,
+			 SongSink *sink) const
+{
+	using Type = TidalPageModule::Type;
+
+	const auto album_names = MakeTidalNames(module.albums, true);
+	const auto artist_names = MakeTidalNames(module.artists);
+	const auto playlist_names = MakeTidalNames(module.playlists);
+	const auto mix_names = MakeTidalNames(module.mixes);
+
+	/* the names are unique only among items of the same kind */
+	std::vector<std::string> names;
+	names.reserve(module.order.size());
+
+	std::map<std::string, unsigned, std::less<>> count;
+	for (const auto &i : module.order) {
+		const auto &kind_names = i.type == Type::ALBUMS
+			? album_names
+			: i.type == Type::ARTISTS
+			? artist_names
+			: i.type == Type::PLAYLISTS
+			? playlist_names
+			: mix_names;
+		names.emplace_back(kind_names[i.index]);
+		++count[names.back()];
+	}
+
+	for (std::size_t i = 0; i < names.size(); ++i) {
+		if (count.find(names[i])->second <= 1)
+			continue;
+
+		switch (module.order[i].type) {
+		case Type::ALBUMS:
+			names[i] += " (Album)"sv;
+			break;
+
+		case Type::ARTISTS:
+			names[i] += " (Artist)"sv;
+			break;
+
+		case Type::PLAYLISTS:
+			names[i] += " (Playlist)"sv;
+			break;
+
+		default:
+			names[i] += " (Mix)"sv;
+			break;
+		}
+	}
+
+	if (rest.empty()) {
+		if (recursive && sink != nullptr)
+			throw std::runtime_error{"Too many songs; please choose a directory"};
+
+		for (const auto &i : names)
+			EmitDirectory(visit_directory, parent, i);
+
+		if (sink != nullptr)
+			sink->Add(module.tracks);
+		return;
+	}
+
+	const auto [name, in_child] = Split(rest, '/');
+	const auto &entry = FindName(std::span<const TidalPageModule::Entry>{module.order},
+				     std::span<const std::string>{names}, name);
+
+	if (entry.type == Type::ARTISTS) {
+		WalkArtist(fmt::format("{}/{}"sv, parent, name),
+			   module.artists[entry.index],
+			   in_child, recursive, visit_directory, sink);
+		return;
+	}
+
+	if (!in_child.empty())
+		ThrowNotFound("No such directory");
+
+	if (sink == nullptr)
+		return;
+
+	switch (entry.type) {
+	case Type::ALBUMS:
+		sink->Add(catalog.GetAlbumTracks({&module.albums[entry.index], 1}));
+		break;
+
+	case Type::PLAYLISTS:
+		sink->AddPlaylist(catalog.GetPlaylistTracks(module.playlists[entry.index].id));
+		break;
+
+	default:
+		sink->AddPlaylist(catalog.GetMixTracks(module.mixes[entry.index].id));
+		break;
 	}
 }
 
@@ -655,8 +775,16 @@ TidalDatabase::WalkPage(std::string_view parent, std::string_view api_path,
 			const VisitDirectory &visit_directory,
 			SongSink *sink) const
 {
-	auto page = catalog.GetPage(api_path);
+	WalkPage(parent, catalog.GetPage(api_path), rest,
+		 recursive, visit_directory, sink);
+}
 
+void
+TidalDatabase::WalkPage(std::string_view parent, TidalPage page,
+			std::string_view rest, bool recursive,
+			const VisitDirectory &visit_directory,
+			SongSink *sink) const
+{
 	/* the directories of this page: its lists, and the links which
 	   are not in a titled list; the "id" of a list is its index */
 	std::vector<TidalPlaylist> children;
@@ -710,7 +838,7 @@ TidalDatabase::Walk(std::string_view uri, bool recursive,
 		    SongSink *sink) const
 {
 	if (uri.empty()) {
-		for (const auto i : {ALBUMS, ARTISTS, EXPLORE, FOR_YOU, GENRES, HIRES, MIXES, MOODS, NEW_RELEASES, PLAYLISTS, TRACKS})
+		for (const auto i : {ALBUMS, ARTISTS, EXPLORE, FOR_YOU, GENRES, HIRES, HOME, MIXES, MIXES_AND_RADIO, MOODS, NEW_RELEASES, PLAYLISTS, TRACKS})
 			EmitDirectory(visit_directory, {}, i);
 
 		if (recursive && sink != nullptr)
@@ -736,6 +864,13 @@ TidalDatabase::Walk(std::string_view uri, bool recursive,
 			    rest, recursive, visit_directory, sink);
 	} else if (top == MIXES) {
 		WalkPlaylists(MIXES, catalog.GetMixes(),
+			      [this](auto id){ return catalog.GetMixTracks(id); },
+			      rest, recursive, visit_directory, sink);
+	} else if (top == HOME) {
+		WalkPage(HOME, catalog.GetHome(), rest,
+			 recursive, visit_directory, sink);
+	} else if (top == MIXES_AND_RADIO) {
+		WalkPlaylists(MIXES_AND_RADIO, catalog.GetFavoriteMixes(),
 			      [this](auto id){ return catalog.GetMixTracks(id); },
 			      rest, recursive, visit_directory, sink);
 	} else if (top == NEW_RELEASES) {

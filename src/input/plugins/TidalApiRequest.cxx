@@ -44,6 +44,11 @@ TidalApiRequest::TidalApiRequest(TidalClient &client,
 	request_headers.Append(fmt::format("Authorization: Bearer {}"sv,
 					   access_token).c_str());
 
+	if (path.starts_with("/v2/home/"sv))
+		/* without this, the server rejects requests for the
+		   "home" page */
+		request_headers.Append("x-tidal-client-version: 2025.7.16");
+
 	if (!spec.if_none_match.empty())
 		request_headers.Append(fmt::format("If-None-Match: {}"sv,
 						   spec.if_none_match).c_str());

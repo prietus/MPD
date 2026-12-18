@@ -16,6 +16,7 @@
 #include "util/CharUtil.hxx"
 #include "util/Domain.hxx"
 #include "util/Exception.hxx"
+#include "util/StringSplit.hxx"
 #include "Log.hxx"
 
 #include <fmt/format.h>
@@ -460,6 +461,27 @@ TidalCatalog::GetTrackRadio(std::string_view track_id)
  */
 static constexpr auto PAGE_PARAMETERS = "deviceType=BROWSER&locale=en_US"sv;
 
+static constexpr auto HOME_PARAMETERS = "deviceType=BROWSER&locale=en_US&platform=WEB"sv;
+
+/**
+ * The "limit" is the number of lists.
+ */
+static constexpr auto HOME_PATH = "/v2/home/feed/static?deviceType=BROWSER&locale=en_US&platform=WEB&limit=50"sv;
+
+static constexpr auto LEGACY_HOME_PATH = "/pages/home?deviceType=BROWSER&locale=en_US"sv;
+
+/**
+ * The number of items to load from a list on the "home" page.
+ */
+static constexpr std::size_t HOME_LIST_SIZE = 100;
+
+/**
+ * The number of favorite mixes per request, and the maximum number
+ * of requests.
+ */
+static constexpr std::size_t FAVORITE_MIXES_PAGE_SIZE = 50;
+static constexpr std::size_t MAX_FAVORITE_MIXES_PAGES = 10;
+
 /**
  * Do not load more than this number of items of a list on a page.
  */
@@ -485,6 +507,148 @@ IsValidTidalPagePath(std::string_view path) noexcept
 		});
 }
 
+/**
+ * Is this the path (with an optional query) of a complete list of
+ * the "home" page which can be inserted into a URL?
+ */
+[[gnu::pure]]
+static bool
+IsValidViewAllPath(std::string_view s) noexcept
+{
+	const auto [path, query] = Split(s, '?');
+
+	return path.starts_with("home/pages/"sv) &&
+		path.find("//"sv) == path.npos &&
+		std::all_of(path.begin(), path.end(), [](char ch){
+			return IsAlphaNumericASCII(ch) || ch == '-' ||
+				ch == '_' || ch == '/';
+		}) &&
+		std::all_of(query.begin(), query.end(), [](char ch){
+			return IsAlphaNumericASCII(ch) || ch == '-' ||
+				ch == '_' || ch == '.' || ch == '%' ||
+				ch == '=' || ch == '&';
+		});
+}
+
+/**
+ * The title of a mix: there are two formats.
+ */
+[[gnu::pure]]
+static std::string_view
+GetMixTitle(const nlohmann::json &j) noexcept
+{
+	if (const auto title = GetString(j, "title"sv); !title.empty())
+		return title;
+
+	const auto i = j.find("titleTextInfo"sv);
+	return i != j.end() && i->is_object()
+		? GetString(*i, "text"sv)
+		: std::string_view{};
+}
+
+/**
+ * MPD can't play videos.
+ */
+[[gnu::pure]]
+static bool
+IsVideoMix(const nlohmann::json &j) noexcept
+{
+	return GetString(j, "mixType"sv).starts_with("VIDEO"sv) ||
+		GetString(j, "type"sv).starts_with("VIDEO"sv);
+}
+
+/**
+ * Append items which tell their kind to the module.
+ *
+ * @param key the name of the object inside each item
+ */
+static void
+ParseTypedItems(TidalPageModule &module,
+		std::span<const nlohmann::json> items, std::string_view key)
+{
+	using Type = TidalPageModule::Type;
+
+	for (const auto &i : items) {
+		if (!i.is_object())
+			continue;
+
+		const auto d = i.find(key);
+		if (d == i.end() || !d->is_object())
+			continue;
+
+		const auto type = GetString(i, "type"sv);
+
+		try {
+			if (type == "ALBUM"sv) {
+				module.albums.emplace_back(ParseAlbum(*d));
+				module.order.push_back({Type::ALBUMS, module.albums.size() - 1});
+			} else if (type == "ARTIST"sv) {
+				module.artists.emplace_back(ParseArtist(*d));
+				module.order.push_back({Type::ARTISTS, module.artists.size() - 1});
+			} else if (type == "PLAYLIST"sv) {
+				module.playlists.push_back({
+					d->at("uuid"sv).get<std::string>(),
+					std::string{GetString(*d, "title"sv)},
+				});
+				module.order.push_back({Type::PLAYLISTS, module.playlists.size() - 1});
+			} else if (type == "MIX"sv) {
+				if (IsVideoMix(*d))
+					continue;
+
+				module.mixes.push_back({
+					d->at("id"sv).get<std::string>(),
+					std::string{GetMixTitle(*d)},
+				});
+				module.order.push_back({Type::MIXES, module.mixes.size() - 1});
+			} else if (type == "TRACK"sv) {
+				if (IsStreamable(*d))
+					module.tracks.emplace_back(ParseTrack(*d));
+			}
+
+			/* everything else (e.g. videos, links to web
+			   pages) is of no use */
+		} catch (const nlohmann::json::exception &) {
+			LogError(std::current_exception(),
+				 "Malformed item from Tidal");
+		}
+	}
+}
+
+/**
+ * If all items of a #MIXED module are of the same kind, then convert
+ * it to a module of that kind.
+ */
+static void
+Simplify(TidalPageModule &module) noexcept
+{
+	using Type = TidalPageModule::Type;
+
+	if (module.type != Type::MIXED)
+		return;
+
+	const unsigned n = !module.albums.empty() + !module.artists.empty() +
+		!module.playlists.empty() + !module.mixes.empty() +
+		!module.tracks.empty();
+	if (n != 1)
+		return;
+
+	if (!module.albums.empty())
+		module.type = Type::ALBUMS;
+	else if (!module.artists.empty())
+		module.type = Type::ARTISTS;
+	else if (!module.playlists.empty())
+		module.type = Type::PLAYLISTS;
+	else if (!module.tracks.empty())
+		module.type = Type::TRACKS;
+	else {
+		module.type = Type::MIXES;
+		module.playlists = std::move(module.mixes);
+		module.mixes.clear();
+	}
+
+	module.order.clear();
+}
+
 static bool
 ParsePageModuleType(std::string_view s, TidalPageModule::Type &type) noexcept
 {
@@ -502,6 +666,8 @@ ParsePageModuleType(std::string_view s, TidalPageModule::Type &type) noexcept
 		type = Type::TRACKS;
 	else if (s == "PAGE_LINKS"sv || s == "PAGE_LINKS_CLOUD"sv)
 		type = Type::LINKS;
+	else if (s == "MIXED_TYPES_LIST"sv)
+		type = Type::MIXED;
 	else
 		/* e.g. videos, articles, promotions */
 		return false;
@@ -542,15 +708,13 @@ ParsePageItems(TidalPageModule &module, std::span<const nlohmann::json> items)
 
 	case Type::MIXES:
 		for (const auto &i : items) {
-			/* MPD can't play videos */
-			if (!i.is_object() ||
-			    GetString(i, "mixType"sv).starts_with("VIDEO"sv))
+			if (!i.is_object() || IsVideoMix(i))
 				continue;
 
 			if (const auto id = GetString(i, "id"sv); !id.empty())
 				module.playlists.push_back({
 					std::string{id},
-					std::string{GetString(i, "title"sv)},
+					std::string{GetMixTitle(i)},
 				});
 		}
 		break;
@@ -574,6 +738,10 @@ ParsePageItems(TidalPageModule &module, std::span<const nlohmann::json> items)
 				});
 		}
 		break;
+
+	case Type::MIXED:
+		ParseTypedItems(module, items, "item"sv);
+		break;
 	}
 }
 
@@ -582,7 +750,19 @@ static bool
 IsEmpty(const TidalPageModule &module) noexcept
 {
 	return module.albums.empty() && module.artists.empty() &&
-		module.playlists.empty() && module.tracks.empty();
+		module.playlists.empty() && module.tracks.empty() &&
+		module.mixes.empty();
+}
+
+static void
+ClearItems(TidalPageModule &module) noexcept
+{
+	module.albums.clear();
+	module.artists.clear();
+	module.playlists.clear();
+	module.tracks.clear();
+	module.mixes.clear();
+	module.order.clear();
 }
 
 TidalPage
@@ -622,9 +802,11 @@ ParseTidalPage(const nlohmann::json &j)
 				continue;
 
 			module.title = GetString(m, "title"sv);
+			module.typed = module.type == TidalPageModule::Type::MIXED;
 
 			const auto items = GetItems(*list);
 			ParsePageItems(module, items);
+			Simplify(module);
 
 			if (const auto data_path = GetString(*list, "dataApiPath"sv);
 			    IsValidTidalPagePath(data_path)) {
@@ -636,9 +818,12 @@ ParseTidalPage(const nlohmann::json &j)
 				continue;
 
 			/* e.g. two rows of "Custom mixes" */
-			const auto same = std::find_if(page.modules.begin(), page.modules.end(), [&module](const auto &i){
-				return i.type == module.type && i.title == module.title;
-			});
+			const auto same = module.typed
+				? page.modules.end()
+				: std::find_if(page.modules.begin(), page.modules.end(), [&module](const auto &i){
+					return !i.typed && i.type == module.type &&
+						i.title == module.title;
+				});
 
 			if (same == page.modules.end()) {
 				page.modules.emplace_back(std::move(module));
@@ -662,11 +847,113 @@ ParseTidalPage(const nlohmann::json &j)
 	return page;
 }
 
+TidalPage
+ParseTidalHome(const nlohmann::json &j)
+{
+	using Type = TidalPageModule::Type;
+
+	TidalPage page;
+
+	for (const auto &m : j.at("items"sv)) {
+		if (!m.is_object())
+			continue;
+
+		const auto items = m.find("items"sv);
+		if (items == m.end() || !items->is_array())
+			continue;
+
+		TidalPageModule module;
+		module.type = Type::MIXED;
+		module.typed = true;
+		module.title = GetString(m, "title"sv);
+
+		ParseTypedItems(module,
+				items->get_ref<const nlohmann::json::array_t &>(),
+				"data"sv);
+		if (IsEmpty(module))
+			continue;
+
+		Simplify(module);
+
+		if (const auto view_all = GetString(m, "viewAll"sv);
+		    IsValidViewAllPath(view_all)) {
+			module.view_all = view_all;
+			module.incomplete = true;
+		}
+
+		page.modules.emplace_back(std::move(module));
+	}
+
+	return page;
+}
+
+TidalPage
+TidalCatalog::GetHome()
+{
+	const std::array paths{
+		std::string{HOME_PATH},
+		std::string{LEGACY_HOME_PATH},
+	};
+
+	/* if one of them fails, it is null */
+	const auto responses = Load(paths);
+
+	if (const auto &j = responses[0]; !j.is_null()) {
+		try {
+			return ParseTidalHome(j);
+		} catch (const nlohmann::json::exception &) {
+			if (responses[1].is_null())
+				throw;
+		}
+	}
+
+	return ParseTidalPage(responses[1]);
+}
+
 void
 TidalCatalog::CompletePageModule(TidalPageModule &module)
 {
+	using Type = TidalPageModule::Type;
+
 	if (!module.incomplete)
 		return;
+
+	if (!module.view_all.empty()) {
+		/* a list of the "home" page; if this fails, there's
+		   still the beginning of the list */
+		TidalPageModule complete;
+		complete.type = Type::MIXED;
+
+		try {
+			const auto j = Load(fmt::format("/v2/{}{}{}&limit={}"sv,
+							module.view_all,
+							module.view_all.find('?') == module.view_all.npos ? '?' : '&',
+							HOME_PARAMETERS, HOME_LIST_SIZE));
+			ParseTypedItems(complete, GetItems(j), "data"sv);
+		} catch (const OperationPending &) {
+			throw;
+		} catch (...) {
+			if (!ScopeAllowPending::IsAllowed())
+				LogError(std::current_exception(),
+					 "Failed to load a list from Tidal");
+		}
+
+		if (!IsEmpty(complete)) {
+			Simplify(complete);
+
+			ClearItems(module);
+			module.type = complete.type;
+			module.albums = std::move(complete.albums);
+			module.artists = std::move(complete.artists);
+			module.playlists = std::move(complete.playlists);
+			module.tracks = std::move(complete.tracks);
+			module.mixes = std::move(complete.mixes);
+			module.order = std::move(complete.order);
+		}
+
+		module.incomplete = false;
+		return;
+	}
 
 	/* load everything before modifying the module, because this
 	   may throw OperationPending */
@@ -676,15 +963,67 @@ TidalCatalog::CompletePageModule(TidalPageModule &module)
 		lists.emplace_back(LoadItems(fmt::format("/{}?{}"sv, i, PAGE_PARAMETERS),
 					     MAX_PAGE_ITEMS, PAGE_DATA_PAGE_SIZE));
 
-	module.albums.clear();
-	module.artists.clear();
-	module.playlists.clear();
-	module.tracks.clear();
+	ClearItems(module);
+
+	if (module.typed)
+		module.type = Type::MIXED;
 
 	for (const auto &i : lists)
 		ParsePageItems(module, i);
 
+	Simplify(module);
+
 	module.incomplete = false;
+}
+
+std::vector<TidalPlaylist>
+ParseTidalFavoriteMixes(const nlohmann::json &j, std::string &cursor)
+{
+	std::vector<TidalPlaylist> result;
+
+	for (const auto &i : j.at("items"sv)) {
+		if (!i.is_object())
+			continue;
+
+		const auto &m = Unwrap(i, "data"sv);
+		if (IsVideoMix(m))
+			continue;
+
+		if (const auto id = GetString(m, "id"sv); !id.empty())
+			result.push_back({
+				std::string{id},
+				std::string{GetMixTitle(m)},
+			});
+	}
+
+	cursor = GetString(j, "cursor"sv);
+	return result;
+}
+
+std::vector<TidalPlaylist>
+TidalCatalog::GetFavoriteMixes()
+{
+	std::vector<TidalPlaylist> result;
+	std::string cursor;
+
+	for (std::size_t n = 0; n < MAX_FAVORITE_MIXES_PAGES; ++n) {
+		auto path = fmt::format("/v2/favorites/mixes?limit={}&offset=0"sv,
+					FAVORITE_MIXES_PAGE_SIZE);
+		if (!cursor.empty())
+			path += fmt::format("&cursor={}"sv, cursor);
+
+		for (auto &i : ParseTidalFavoriteMixes(Load(std::move(path)), cursor))
+			result.emplace_back(std::move(i));
+
+		if (cursor.empty() ||
+		    /* it is inserted into a URL */
+		    !std::all_of(cursor.begin(), cursor.end(), [](char ch){
+			    return IsAlphaNumericASCII(ch) || ch == '-' || ch == '_';
+		    }))
+			break;
+	}
+
+	return result;
 }
 
 static constexpr auto FEED_PATH = "/v2/feed/activities?limit=100&locale=en_US&deviceType=BROWSER"sv;
