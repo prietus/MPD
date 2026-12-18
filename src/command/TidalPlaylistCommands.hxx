@@ -7,6 +7,7 @@
 
 class Client;
 enum class PlaylistSaveMode;
+class Request;
 class Response;
 struct DatabaseSelection;
 struct RangeArg;
@@ -55,3 +56,10 @@ TidalPlaylistRename(Client &client, const char *from, const char *to);
 
 CommandResult
 TidalPlaylistRemove(Client &client, const char *name);
+
+/**
+ * "tidalfavorite": list or modify the favorite albums, artists and
+ * tracks of the user.
+ */
+CommandResult
+handle_tidalfavorite(Client &client, Request args, Response &r);

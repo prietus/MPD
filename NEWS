@@ -8,6 +8,7 @@ ver 0.26 (not yet released)
   - tidal: provide album covers ("albumart", "readpicture")
   - tidal: show (and allow editing) Tidal playlists as stored playlists
   - tidal: add tags "TIDAL_ALBUMID" and "TIDAL_ARTISTID", directories "Album/ID" and "Artist/ID"
+  - tidal: add command "tidalfavorite" for favorite albums, artists and tracks
   - simple: add setting "tidal_directory" to combine local music with Tidal
 * decoder
   - adplug: support seeking

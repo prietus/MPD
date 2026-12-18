@@ -53,6 +53,7 @@ static constexpr std::array suspendable_commands{
 	"searchaddpl"sv,
 	"searchcount"sv,
 	"searchplaylist"sv,
+	"tidalfavorite"sv,
 };
 
 /**

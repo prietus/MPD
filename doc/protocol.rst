@@ -1109,6 +1109,34 @@ remote playlists (absolute URI with a supported scheme).
             Append or replace an existing playlist.
             Fail if a playlist with name ``NAME`` doesn\'t already exist.
 
+.. _command_tidalfavorite:
+
+:command:`tidalfavorite list {TYPE}`
+    Shows the ids of the favorites of the Tidal user (only
+    available with the :ref:`Tidal database plugin
+    <tidal_database>`).  ``TYPE`` is ``album``, ``artist`` or
+    ``track``.  Example::
+
+     tidalfavorite list album
+     TIDAL_ALBUMID: 80654032
+     TIDAL_ALBUMID: 17925106
+     OK
+
+    Artists are shown as ``TIDAL_ARTISTID`` and tracks as ``file``
+    (like in :ref:`listplaylist <command_listplaylist>`).
+
+:command:`tidalfavorite add {TYPE} {ID}`
+    Adds the album, artist or track with this id (see the tags
+    ``tidal_albumid`` and ``tidal_artistid``) to the favorites of the
+    Tidal user.
+
+:command:`tidalfavorite delete {TYPE} {ID}`
+    Removes it from the favorites.
+
+    The favorite albums and artists are directories of the database,
+    therefore changing them emits the ``database`` idle event; the
+    favorite tracks are the stored playlist ``Tidal Favorites``.
+
 The music database
 ==================
 

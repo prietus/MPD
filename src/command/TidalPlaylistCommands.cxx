@@ -2,6 +2,7 @@
 // Copyright The Music Player Daemon Project
 
 #include "TidalPlaylistCommands.hxx"
+#include "Request.hxx"
 #include "PlaylistSave.hxx"
 #include "PlaylistError.hxx"
 #include "Idle.hxx"
@@ -15,6 +16,7 @@
 #include "db/plugins/tidal/Playlists.hxx"
 #include "db/plugins/tidal/Query.hxx"
 #include "event/PendingOperation.hxx"
+#include "protocol/Ack.hxx"
 #include "protocol/IdleFlags.hxx"
 #include "protocol/RangeArg.hxx"
 #include "queue/Playlist.hxx"
@@ -36,6 +38,15 @@ static void
 OnTidalPlaylistModified()
 {
 	idle_add(IDLE_STORED_PLAYLIST);
+}
+
+/**
+ * The favorite albums and artists are directories of the database.
+ */
+static void
+OnTidalDatabaseModified()
+{
+	idle_add(IDLE_DATABASE);
 }
 
 /**
@@ -266,4 +277,64 @@ TidalPlaylistRemove(Client &, const char *name)
 {
 	DeleteTidalPlaylist(*GetTidalCatalog(), name, OnTidalPlaylistModified);
 	return CommandResult::OK;
+}
+
+CommandResult
+handle_tidalfavorite(Client &, Request args, Response &r)
+{
+	auto *const catalog = GetTidalCatalog();
+	if (catalog == nullptr) {
+		r.Error(ACK_ERROR_NO_EXIST, "No Tidal database");
+		return CommandResult::ERROR;
+	}
+
+	const std::string_view action = args[0];
+
+	const auto type = ParseTidalFavoriteType(args[1]);
+	if (!type) {
+		r.FmtError(ACK_ERROR_ARG, "Unknown type: {}", args[1]);
+		return CommandResult::ERROR;
+	}
+
+	if (action == "list"sv) {
+		if (args.size() != 2) {
+			r.Error(ACK_ERROR_ARG, "Too many arguments");
+			return CommandResult::ERROR;
+		}
+
+		for (const auto &id : ListTidalFavorites(*catalog, *type)) {
+			switch (*type) {
+			case TidalFavoriteType::ALBUM:
+				r.Fmt("TIDAL_ALBUMID: {}\n", id);
+				break;
+
+			case TidalFavoriteType::ARTIST:
+				r.Fmt("TIDAL_ARTISTID: {}\n", id);
+				break;
+
+			case TidalFavoriteType::TRACK:
+				r.Fmt("file: tidal://track/{}\n", id);
+				break;
+			}
+		}
+
+		return CommandResult::OK;
+	}
+
+	const bool add = action == "add"sv;
+	if (!add && action != "delete"sv) {
+		r.FmtError(ACK_ERROR_ARG, "Unknown action: {}", args[0]);
+		return CommandResult::ERROR;
+	}
+
+	if (args.size() != 3 || !IsTidalId(args[2])) {
+		r.Error(ACK_ERROR_ARG, "Tidal id expected");
+		return CommandResult::ERROR;
+	}
+
+	/* this throws OperationPending */
+	SetTidalFavorite(*catalog, *type, args[2], add,
+			 *type == TidalFavoriteType::TRACK
+			 ? OnTidalPlaylistModified
+			 : OnTidalDatabaseModified);
 }

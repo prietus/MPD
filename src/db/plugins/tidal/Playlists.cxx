@@ -384,3 +384,91 @@ TidalPlaylistSession::Commit(TidalPlaylistModified &&modified)
 	if (!steps.empty())
 		Submit(catalog, std::move(modified), id, etag, std::move(steps));
 }
+
+std::optional<TidalFavoriteType>
+ParseTidalFavoriteType(std::string_view s) noexcept
+{
+	if (s == "album"sv)
+		return TidalFavoriteType::ALBUM;
+	else if (s == "artist"sv)
+		return TidalFavoriteType::ARTIST;
+	else if (s == "track"sv)
+		return TidalFavoriteType::TRACK;
+	else
+		return std::nullopt;
+}
+
+TidalRequestSpec
+MakeTidalFavoriteRequest(std::string_view user_path, TidalFavoriteType type,
+			 std::string_view id, bool add) noexcept
+{
+	std::string_view list, parameter;
+
+	switch (type) {
+	case TidalFavoriteType::ALBUM:
+		list = "albums"sv;
+		parameter = "albumId"sv;
+		break;
+
+	case TidalFavoriteType::ARTIST:
+		list = "artists"sv;
+		parameter = "artistId"sv;
+		break;
+
+	case TidalFavoriteType::TRACK:
+		list = "tracks"sv;
+		parameter = "trackId"sv;
+		break;
+	}
+
+	if (!add)
+		return {
+			"DELETE",
+			fmt::format("{}/favorites/{}/{}"sv, user_path, list, id),
+		};
+
+	return {
+		"POST",
+		fmt::format("{}/favorites/{}"sv, user_path, list),
+		EncodeForm({{std::string{parameter}, std::string{id}}}),
+	};
+}
+
+std::vector<std::string>
+ListTidalFavorites(TidalCatalog &catalog, TidalFavoriteType type)
+{
+	std::vector<std::string> result;
+
+	switch (type) {
+	case TidalFavoriteType::ALBUM:
+		for (auto &i : catalog.GetFavoriteAlbums())
+			result.emplace_back(std::move(i.id));
+		break;
+
+	case TidalFavoriteType::ARTIST:
+		for (auto &i : catalog.GetFavoriteArtists())
+			result.emplace_back(std::move(i.id));
+		break;
+
+	case TidalFavoriteType::TRACK:
+		for (const auto &i : catalog.GetFavoriteTracks())
+			result.emplace_back(ParseTidalTrackUri(i.uri));
+		break;
+	}
+
+	return result;
+}
+
+void
+SetTidalFavorite(TidalCatalog &catalog, TidalFavoriteType type,
+		 std::string_view id, bool add,
+		 TidalPlaylistModified &&modified)
+{
+	std::vector<TidalWriteStep> steps;
+	steps.push_back({
+		MakeTidalFavoriteRequest(catalog.GetUserPath({}), type, id, add),
+		TidalWriteStep::Type::SIMPLE,
+	});
+
+	Submit(catalog, std::move(modified), {}, {}, std::move(steps));
+}

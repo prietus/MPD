@@ -5,6 +5,7 @@
 #include "db/plugins/tidal/Catalog.hxx"
 #include "db/plugins/tidal/Names.hxx"
 #include "db/plugins/tidal/PlaylistEdit.hxx"
+#include "db/plugins/tidal/Playlists.hxx"
 #include "db/plugins/tidal/Query.hxx"
 #include "lib/icu/Init.hxx"
 #include "song/Filter.hxx"
@@ -228,6 +229,45 @@ TEST_F(TidalDatabase, Match)
 
 	EXPECT_TRUE(match({"base", "Albums/Foo", "artist", "Eagles"}, false));
 	EXPECT_FALSE(match({"base", "Albums/Foo", "artist", "Other"}, false));
+}
+
+TEST_F(TidalDatabase, Favorites)
+{
+	EXPECT_EQ(ParseTidalFavoriteType("album"sv), TidalFavoriteType::ALBUM);
+	EXPECT_EQ(ParseTidalFavoriteType("artist"sv), TidalFavoriteType::ARTIST);
+	EXPECT_EQ(ParseTidalFavoriteType("track"sv), TidalFavoriteType::TRACK);
+	EXPECT_FALSE(ParseTidalFavoriteType("albums"sv));
+	EXPECT_FALSE(ParseTidalFavoriteType(""sv));
+
+	{
+		const auto r = MakeTidalFavoriteRequest("/users/9"sv, TidalFavoriteType::ALBUM,
+							"123"sv, true);
+		EXPECT_STREQ(r.method, "POST");
+		EXPECT_EQ(r.path, "/users/9/favorites/albums");
+		EXPECT_EQ(r.body, "albumId=123");
+	}
+
+	{
+		const auto r = MakeTidalFavoriteRequest("/users/9"sv, TidalFavoriteType::ARTIST,
+							"4768"sv, true);
+		EXPECT_EQ(r.path, "/users/9/favorites/artists");
+		EXPECT_EQ(r.body, "artistId=4768");
+	}
+
+	{
+		const auto r = MakeTidalFavoriteRequest("/users/9"sv, TidalFavoriteType::TRACK,
+							"5"sv, true);
+		EXPECT_EQ(r.path, "/users/9/favorites/tracks");
+		EXPECT_EQ(r.body, "trackId=5");
+	}
+
+	{
+		const auto r = MakeTidalFavoriteRequest("/users/9"sv, TidalFavoriteType::ARTIST,
+							"4768"sv, false);
+		EXPECT_STREQ(r.method, "DELETE");
+		EXPECT_EQ(r.path, "/users/9/favorites/artists/4768");
+		EXPECT_TRUE(r.body.empty());
+	}
 }
 
 /**

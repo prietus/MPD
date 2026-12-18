@@ -4,9 +4,11 @@
 #pragma once
 
 #include "PlaylistEdit.hxx"
+#include "input/plugins/TidalApiRequest.hxx"
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -127,3 +129,46 @@ public:
 	 */
 	void Commit(TidalPlaylistModified &&modified);
 };
+
+/**
+ * The kinds of things which can be favorites of the user.
+ */
+enum class TidalFavoriteType {
+	ALBUM,
+	ARTIST,
+	TRACK,
+};
+
+/**
+ * Parse "album", "artist" or "track".
+ */
+[[gnu::pure]]
+std::optional<TidalFavoriteType>
+ParseTidalFavoriteType(std::string_view s) noexcept;
+
+/**
+ * The request which adds something to the favorites of the user or
+ * removes it.
+ *
+ * @param user_path the path of the user, e.g. "/users/123"
+ * @param id the id of the album, artist or track
+ */
+TidalRequestSpec
+MakeTidalFavoriteRequest(std::string_view user_path, TidalFavoriteType type,
+			 std::string_view id, bool add) noexcept;
+
+/**
+ * The ids of all favorites of this type.
+ */
+std::vector<std::string>
+ListTidalFavorites(TidalCatalog &catalog, TidalFavoriteType type);
+
+/**
+ * Add something to the favorites of the user or remove it.  Tidal
+ * does not mind if this changes nothing.
+ */
+[[noreturn]]
+void
+SetTidalFavorite(TidalCatalog &catalog, TidalFavoriteType type,
+		 std::string_view id, bool add,
+		 TidalPlaylistModified &&modified);

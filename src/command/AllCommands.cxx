@@ -27,6 +27,7 @@
 #include "client/PendingEdit.hxx"
 #include "client/Response.hxx"
 #include "db/Features.hxx" // for ENABLE_DATABASE
+#include "input/Features.h" // for ENABLE_TIDAL
 #include "util/Tokenizer.hxx"
 #include "util/StaticVector.hxx"
 #include "util/StringAPI.hxx"
@@ -34,6 +35,11 @@
 
 #ifdef ENABLE_SQLITE
 #include "StickerCommands.hxx"
+#endif
+
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+#include "TidalPlaylistCommands.hxx"
+#include "db/plugins/tidal/Glue.hxx"
 #endif
 
 #include <fmt/format.h>
@@ -202,6 +208,9 @@ static constexpr struct command commands[] = {
 	{ "swap", PERMISSION_PLAYER, 2, 2, handle_swap },
 	{ "swapid", PERMISSION_PLAYER, 2, 2, handle_swapid },
 	{ "tagtypes", PERMISSION_NONE, 0, -1, handle_tagtypes },
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+	{ "tidalfavorite", PERMISSION_CONTROL, 2, 3, handle_tidalfavorite },
+#endif
 	{ "toggleoutput", PERMISSION_OUTPUT, 1, 1, handle_toggleoutput },
 #ifdef ENABLE_DATABASE
 	{ "unmount", PERMISSION_ADMIN, 1, 1, handle_unmount },
@@ -236,6 +245,11 @@ command_available([[maybe_unused]] const Partition &partition,
 	if (StringIsEqual(cmd->cmd, "mount") ||
 		StringIsEqual(cmd->cmd, "unmount"))
 		return mount_commands_available(partition.instance);
+#endif
+
+#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+	if (StringIsEqual(cmd->cmd, "tidalfavorite"))
+		return GetTidalCatalog() != nullptr;
 #endif
 
 	if (StringIsEqual(cmd->cmd, "save") ||
