@@ -20,6 +20,13 @@ std::string_view
 ParseTidalTrackUri(std::string_view uri) noexcept;
 
 /**
+ * Is this a valid id of a track, an album or an artist?
+ */
+[[gnu::pure]]
+bool
+IsTidalId(std::string_view s) noexcept;
+
+/**
  * The parts of a #SongFilter which can be translated to requests to
  * the Tidal API.  It may describe more songs than the filter does;
  * use MatchTidalSong() to check each one.
@@ -31,6 +38,23 @@ struct TidalQuery {
 	 * Find a specific track.
 	 */
 	std::string_view track_id;
+
+	/**
+	 * Find a specific album (tag "TIDAL_ALBUMID").
+	 */
+	std::string_view album_id;
+
+	/**
+	 * Find the albums of a specific artist (tag "TIDAL_ARTISTID").
+	 */
+	std::string_view artist_id;
+
+	/**
+	 * Is it known that nothing from Tidal matches?  This is the
+	 * case if the filter asks for songs without a Tidal id, which
+	 * is how clients ask for local songs only.
+	 */
+	bool impossible = false;
 
 	/**
 	 * Match the exact artist name.

@@ -109,6 +109,10 @@ directory, use the ``simple`` plugin with the setting
 - The directory :file:`Track Radio/ID` (which is not listed)
   contains songs similar to the track with the given id, e.g. ``mpc
   add "Tidal/Track Radio/59727857"``.
+- The directories :file:`Album/ID` and :file:`Artist/ID` (which are
+  not listed either) contain the album and the artist with the given
+  id, even if they are not favorites of the user; the latter looks
+  like the directory of a favorite artist.
 - The commands ``readpicture`` and ``albumart`` provide the album
   cover.
 - Searching covers the whole Tidal catalog (but Tidal limits the
@@ -123,6 +127,27 @@ The tag ``comment`` of all songs is ``TIDAL`` or ``TIDAL HI-RES`` (if
 Tidal offers the song with more than CD quality), even if this tag is
 disabled in :ref:`metadata_to_use <metadata_to_use>`.  Clients can use
 it to distinguish them from other songs.
+
+The tags ``tidal_albumid`` and ``tidal_artistid`` (one for each artist
+of the song) contain the ids which Tidal has assigned to the album and
+to the artists; they are not affected by :ref:`metadata_to_use
+<metadata_to_use>` either.  Clients can use them to tell apart several
+editions of an album with the same title, and to refer to exactly one
+of them:
+
+- ``find "(tidal_albumid == 'ID')"`` finds the songs of one album, and
+  ``find "(tidal_artistid == 'ID')"`` finds those on the albums of one
+  artist.
+- ``list album "(tidal_artistid == 'ID')" group date group
+  tidal_albumid`` lists the albums of one artist, and ``list
+  tidal_albumid`` lists the favorite albums of the user.  ``group
+  comment`` tells which of the albums are ``TIDAL HI-RES``.
+- ``list albumartist group tidal_artistid`` lists the favorite artists
+  of the user (and the artists of their favorite albums) with their
+  ids.
+- ``(tidal_albumid == '')`` matches only songs which are not from
+  Tidal (if ``tidal_directory`` is used), and
+  ``(tidal_albumid != '')`` matches only songs from Tidal.
 
 Nothing is stored on disk, but responses are cached in memory: those
 which depend on the user's account and search results for 10 minutes,

@@ -58,6 +58,19 @@ AddNumber(TagBuilder &b, TagType type,
 		b.AddItem(type, fmt::format_int{i->get<unsigned>()}.c_str());
 }
 
+/**
+ * Add the id of an object (an album or an artist).  Like the comment,
+ * this is added even if the tag is disabled, because clients depend
+ * on it.
+ */
+static void
+AddId(TagBuilder &b, TagType type, const nlohmann::json &j)
+{
+	if (const auto i = j.find("id"sv); i != j.end() && i->is_number_unsigned())
+		b.AddItemUnchecked(type,
+				   fmt::format_int{i->get<uint_least64_t>()}.c_str());
+}
+
 Tag
 ParseTidalTrack(const nlohmann::json &j,
 		std::string_view album_artist, std::string_view date)
@@ -99,6 +112,21 @@ ParseTidalTrack(const nlohmann::json &j,
 	   see "metadata_to_use"), so the user doesn't need to enable
 	   comments for all other songs */
 	b.AddItemUnchecked(TAG_COMMENT, IsHiRes(j) ? "TIDAL HI-RES"sv : "TIDAL"sv);
+
+	/* the ids allow clients to find exactly this album (there may
+	   be several editions with the same title) and this artist;
+	   one for each artist, in the same order */
+	if (const auto i = j.find("album"sv); i != j.end() && i->is_object())
+		AddId(b, TAG_TIDAL_ALBUMID, *i);
+
+	if (const auto a = j.find("artists"sv);
+	    a != j.end() && a->is_array() && !a->empty()) {
+		for (const auto &i : *a)
+			if (i.is_object())
+				AddId(b, TAG_TIDAL_ARTISTID, i);
+	} else if (const auto i = j.find("artist"sv);
+		   i != j.end() && i->is_object())
+		AddId(b, TAG_TIDAL_ARTISTID, *i);
 
 	return b.Commit();
 }

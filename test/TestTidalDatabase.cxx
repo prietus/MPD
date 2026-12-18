@@ -124,6 +124,86 @@ TEST_F(TidalDatabase, Query)
 	}
 }
 
+TEST_F(TidalDatabase, QueryIds)
+{
+	EXPECT_TRUE(IsTidalId("17925106"sv));
+	EXPECT_FALSE(IsTidalId(""sv));
+	EXPECT_FALSE(IsTidalId("12a"sv));
+	EXPECT_FALSE(IsTidalId("123456789012345678901"sv));
+
+	{
+		const auto f = ParseFilter({"((TIDAL_ALBUMID == \"123\") AND (title contains \"B\"))"});
+		const TidalQuery q{f};
+		EXPECT_EQ(q.album_id, "123"sv);
+		EXPECT_TRUE(q.artist_id.empty());
+		EXPECT_FALSE(q.impossible);
+		/* the id is not a text to search for */
+		EXPECT_EQ(q.text, "B");
+	}
+
+	{
+		const auto f = ParseFilter({"tidal_artistid", "45", "album", "X"});
+		const TidalQuery q{f};
+		EXPECT_EQ(q.artist_id, "45"sv);
+		EXPECT_TRUE(q.album_id.empty());
+		ASSERT_NE(q.album, nullptr);
+		EXPECT_FALSE(q.has_title);
+	}
+
+	{
+		/* only a complete id can be looked up */
+		const auto f = ParseFilter({"tidal_albumid", "12"}, true);
+		const TidalQuery q{f};
+		EXPECT_TRUE(q.album_id.empty());
+		EXPECT_FALSE(q.impossible);
+		EXPECT_TRUE(q.text.empty());
+	}
+
+	{
+		/* songs without an id are not from Tidal */
+		const auto f = ParseFilter({"((TIDAL_ALBUMID == \"\") AND (album == \"X\"))"});
+		EXPECT_TRUE(TidalQuery{f}.impossible);
+	}
+
+	{
+		const auto f = ParseFilter({"(TIDAL_ALBUMID != \"\")"});
+		const TidalQuery q{f};
+		EXPECT_FALSE(q.impossible);
+		EXPECT_TRUE(q.album_id.empty());
+	}
+
+	{
+		const auto f = ParseFilter({"tidal_albumid", "../x"});
+		EXPECT_TRUE(TidalQuery{f}.impossible);
+	}
+
+	{
+		const auto tag = MakeTag(TAG_TITLE, "T",
+					 TAG_TIDAL_ALBUMID, "123",
+					 TAG_TIDAL_ARTISTID, "7",
+					 TAG_TIDAL_ARTISTID, "8");
+		const LightSong song{"tidal://track/1", tag};
+
+		const auto match = [&song](std::initializer_list<const char *> args,
+					   bool fold_case=false){
+			const auto f = ParseFilter(args, fold_case);
+			return MatchTidalSong(&f, song);
+		};
+
+		EXPECT_TRUE(match({"tidal_albumid", "123"}));
+		EXPECT_FALSE(match({"tidal_albumid", "12"}));
+		EXPECT_TRUE(match({"tidal_artistid", "8"}));
+		EXPECT_FALSE(match({"tidal_artistid", "9"}));
+		EXPECT_FALSE(match({"(TIDAL_ALBUMID == \"\")"}));
+		EXPECT_TRUE(match({"(TIDAL_ALBUMID != \"\")"}));
+
+		/* the ids are not words of the song ("search any") */
+		EXPECT_FALSE(match({"any", "123"}, true));
+		EXPECT_FALSE(match({"any", "t 8"}, true));
+		EXPECT_TRUE(match({"any", "t"}, true));
+	}
+}
+
 TEST_F(TidalDatabase, Match)
 {
 	const auto tag = MakeTag(TAG_ARTIST, "Eagles",

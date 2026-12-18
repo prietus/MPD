@@ -626,6 +626,12 @@ TidalCatalog::GetAlbumTracks(std::span<const TidalAlbum> albums)
 	return result;
 }
 
+TidalAlbum
+TidalCatalog::GetAlbum(std::string_view album_id)
+{
+	return ParseAlbum(Load(fmt::format("/albums/{}"sv, album_id)));
+}
+
 static std::string
 MakeSearchPath(std::string_view type, std::string_view query, unsigned limit)
 {

@@ -171,6 +171,11 @@ public:
 	 */
 	std::vector<TidalTrack> GetAlbumTracks(std::span<const TidalAlbum> albums);
 
+	/**
+	 * Look up an album by its numeric id.
+	 */
+	TidalAlbum GetAlbum(std::string_view album_id);
+
 	std::vector<TidalArtist> SearchArtists(std::string_view query);
 	std::vector<TidalAlbum> SearchAlbums(std::string_view query);
 	std::vector<TidalTrack> SearchTracks(std::string_view query);

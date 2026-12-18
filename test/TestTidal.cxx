@@ -109,6 +109,26 @@ TEST(Tidal, Track)
 	EXPECT_STREQ(ParseTidalTrack(R"({"title":"T","mediaMetadata":{"tags":[null,"HIRES_LOSSLESS"]}})"sv).GetValue(TAG_COMMENT), "TIDAL HI-RES");
 	EXPECT_STREQ(ParseTidalTrack(R"({"title":"T","mediaMetadata":{"tags":7}})"sv).GetValue(TAG_COMMENT), "TIDAL");
 
+	/* no ids */
+	EXPECT_EQ(tag.GetValue(TAG_TIDAL_ALBUMID), nullptr);
+	EXPECT_EQ(tag.GetValue(TAG_TIDAL_ARTISTID), nullptr);
+
+	{
+		const auto t = ParseTidalTrack(R"({"title":"T","artist":{"id":7,"name":"A"},
+"artists":[{"id":7,"name":"A"},{"id":8,"name":"B"},{"name":"C"}],
+"album":{"id":17925106,"title":"L"}})"sv);
+		EXPECT_STREQ(t.GetValue(TAG_TIDAL_ALBUMID), "17925106");
+
+		std::vector<std::string> artist_ids;
+		for (const auto &i : t)
+			if (i.type == TAG_TIDAL_ARTISTID)
+				artist_ids.emplace_back(i.value);
+		EXPECT_EQ(artist_ids, (std::vector<std::string>{"7", "8"}));
+	}
+
+	EXPECT_STREQ(ParseTidalTrack(R"({"title":"T","artist":{"id":7,"name":"A"}})"sv).GetValue(TAG_TIDAL_ARTISTID), "7");
+	EXPECT_EQ(ParseTidalTrack(R"({"title":"T","album":{"id":"x"},"artist":{"id":-1}})"sv).GetValue(TAG_TIDAL_ALBUMID), nullptr);
+
 	EXPECT_STREQ(ParseTidalTrack(R"({"title":"T","version":"Live"})"sv).GetValue(TAG_TITLE), "T (Live)");
 	EXPECT_STREQ(ParseTidalTrack(R"J({"title":"T (Live)","version":"Live"})J"sv).GetValue(TAG_TITLE), "T (Live)");
 }

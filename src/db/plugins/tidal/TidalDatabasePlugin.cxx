@@ -22,7 +22,6 @@
 #include "song/StringFilter.hxx"
 #include "song/TagSongFilter.hxx"
 #include "tag/Builder.hxx"
-#include "util/CharUtil.hxx"
 #include "util/Domain.hxx"
 #include "util/RecursiveMap.hxx"
 #include "util/StringSplit.hxx"
@@ -49,9 +48,12 @@ static constexpr auto PLAYLISTS = "Playlists"sv;
 static constexpr auto TRACKS = "Tracks"sv;
 
 /**
- * This directory is not listed, because any track id can be appended to
- * it.  It is meant to be used by scripts.
+ * These directories are not listed, because any id can be appended to
+ * them.  They are meant to be used by scripts and by clients which
+ * know the tags "TIDAL_ALBUMID" and "TIDAL_ARTISTID".
  */
+static constexpr auto ALBUM = "Album"sv;
+static constexpr auto ARTIST = "Artist"sv;
 static constexpr auto TRACK_RADIO = "Track Radio"sv;
 
 /* the names of special directories inside an artist */
@@ -293,14 +295,6 @@ private:
 
 } // anonymous namespace
 
-[[gnu::pure]]
-static bool
-IsTidalId(std::string_view s) noexcept
-{
-	return !s.empty() && s.size() <= 20 &&
-		std::all_of(s.begin(), s.end(), IsDigitASCII);
-}
-
 [[noreturn]]
 static void
 ThrowNotFound(const char *msg)
@@ -530,6 +524,17 @@ TidalDatabase::Walk(std::string_view uri, bool recursive,
 		WalkPlaylists(PLAYLISTS, catalog.GetPlaylists(),
 			      [this](auto id){ return catalog.GetPlaylistTracks(id); },
 			      rest, recursive, visit_directory, sink);
+	} else if (top == ALBUM && IsTidalId(rest)) {
+		if (sink != nullptr) {
+			const auto album = catalog.GetAlbum(rest);
+			sink->Add(catalog.GetAlbumTracks({&album, 1}));
+		}
+	} else if (const auto [id, in_artist] = Split(rest, '/');
+		   top == ARTIST && IsTidalId(id)) {
+		/* the name is not needed (and not known) */
+		WalkArtist(fmt::format("{}/{}"sv, ARTIST, id),
+			   TidalArtist{std::string{id}, {}},
+			   in_artist, recursive, visit_directory, sink);
 	} else if (top == TRACK_RADIO && IsTidalId(rest)) {
 		if (sink != nullptr)
 			sink->Add(catalog.GetTrackRadio(rest));
@@ -590,6 +595,26 @@ TidalDatabase::FindAlbums(const TidalQuery &query) const
 			!query.album->Match(i.title.c_str());
 	};
 
+	if (!query.album_id.empty()) {
+		std::vector<TidalAlbum> albums;
+		albums.emplace_back(catalog.GetAlbum(query.album_id));
+		std::erase_if(albums, no_match);
+		return albums;
+	}
+
+	if (!query.artist_id.empty()) {
+		const TidalArtist artist{std::string{query.artist_id}, {}};
+		auto albums = GetAllAlbums(artist);
+		std::erase_if(albums, no_match);
+
+		if (albums.empty() && query.album != nullptr) {
+			albums = catalog.GetArtistSingles(artist.id);
+			std::erase_if(albums, no_match);
+		}
+
+		return albums;
+	}
+
 	if (query.artist != nullptr) {
 		for (const auto &artist : FindArtist(*query.artist)) {
 			auto albums = GetAllAlbums(artist);
@@ -628,9 +653,20 @@ TidalDatabase::Search(const SongFilter &filter, SongSink &sink) const
 {
 	const TidalQuery query{filter};
 
+	if (query.impossible)
+		return;
+
 	if (!query.track_id.empty()) {
 		const auto track = catalog.GetTrack(query.track_id);
 		sink.Add({&track, 1});
+		return;
+	}
+
+	if (!query.album_id.empty() ||
+	    /* with a title, Tidal's search is cheaper than loading
+	       all albums of the artist */
+	    (!query.artist_id.empty() && !query.has_title)) {
+		sink.Add(GetAlbumTracks(FindAlbums(query)));
 		return;
 	}
 
@@ -754,7 +790,9 @@ static constexpr bool
 IsAlbumTag(TagType type) noexcept
 {
 	return IsArtistTag(type) || type == TAG_ALBUM ||
-		type == TAG_ALBUM_SORT || type == TAG_DATE;
+		type == TAG_ALBUM_SORT || type == TAG_DATE ||
+		type == TAG_COMMENT ||
+		type == TAG_TIDAL_ALBUMID || type == TAG_TIDAL_ARTISTID;
 }
 
 [[gnu::pure]]
@@ -768,8 +806,12 @@ IsAlbumFilter(const SongFilter &filter) noexcept
 	});
 }
 
+/**
+ * @param artist_id the artist whose albums were asked for (if any);
+ * an album may be listed for an artist who is not its main artist
+ */
 static Tag
-MakeAlbumTag(const TidalAlbum &album) noexcept
+MakeAlbumTag(const TidalAlbum &album, std::string_view artist_id={}) noexcept
 {
 	TagBuilder b;
 	b.AddItem(TAG_ARTIST, album.artist.name);
@@ -777,6 +819,16 @@ MakeAlbumTag(const TidalAlbum &album) noexcept
 	b.AddItem(TAG_ALBUM, album.title);
 	if (!album.date.empty())
 		b.AddItem(TAG_DATE, album.date);
+
+	/* like ParseTidalTrack(), ignore "metadata_to_use" */
+	b.AddItemUnchecked(TAG_COMMENT,
+			   album.hires ? "TIDAL HI-RES"sv : "TIDAL"sv);
+	b.AddItemUnchecked(TAG_TIDAL_ALBUMID, album.id);
+	if (!album.artist.id.empty())
+		b.AddItemUnchecked(TAG_TIDAL_ARTISTID, album.artist.id);
+	if (!artist_id.empty() && artist_id != album.artist.id)
+		b.AddItemUnchecked(TAG_TIDAL_ARTISTID, artist_id);
+
 	return b.Commit();
 }
 
@@ -813,10 +865,18 @@ TidalDatabase::DoCollectUniqueTags(const DatabaseSelection &selection,
 
 	RecursiveMap<std::string> result;
 	std::vector<TidalAlbum> albums;
+	std::string_view artist_id;
 
 	if (filtered) {
 		const TidalQuery query{*filter};
-		if (!query.text.empty())
+		if (query.impossible)
+			return result;
+
+		artist_id = query.artist_id;
+
+		if (!query.album_id.empty() || !query.artist_id.empty())
+			albums = FindAlbums(query);
+		else if (!query.text.empty())
 			albums = query.artist != nullptr || query.album != nullptr
 				? FindAlbums(query)
 				: catalog.SearchAlbums(query.text);
@@ -825,16 +885,19 @@ TidalDatabase::DoCollectUniqueTags(const DatabaseSelection &selection,
 	} else {
 		albums = catalog.GetFavoriteAlbums();
 
-		if (std::all_of(tag_types.begin(), tag_types.end(), IsArtistTag))
+		if (std::all_of(tag_types.begin(), tag_types.end(), [](TagType type){
+			return IsArtistTag(type) || type == TAG_TIDAL_ARTISTID;
+		}))
 			for (const auto &i : catalog.GetFavoriteArtists()) {
 				TagBuilder b;
 				b.AddItem(TAG_ARTIST, i.name);
+				b.AddItemUnchecked(TAG_TIDAL_ARTISTID, i.id);
 				::CollectUniqueTags(result, b.Commit(), tag_types);
 			}
 	}
 
 	for (const auto &i : albums) {
-		const auto tag = MakeAlbumTag(i);
+		const auto tag = MakeAlbumTag(i, artist_id);
 		if (MatchTidalSong(filter, LightSong{"", tag}))
 			::CollectUniqueTags(result, tag, tag_types);
 	}
