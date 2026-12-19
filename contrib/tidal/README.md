@@ -30,8 +30,8 @@ latter two).  Other libraries are optional, see
 [the MPD manual](https://mpd.readthedocs.io/en/latest/user.html#compiling-from-source),
 which also lists the packages for Debian.  Then:
 
-    git clone https://github.com/prietus/MPD.git
-    cd MPD
+    git clone https://github.com/prietus/mpd-streaming.git
+    cd mpd-streaming
     meson setup output/release --buildtype=debugoptimized -Db_ndebug=true -Dtidal=enabled -Dqobuz=enabled -Did3tag=enabled
     ninja -C output/release
 

@@ -1,3 +1,16 @@
+# Music Player Daemon, with Tidal and Qobuz
+
+This is a fork of the [Music Player Daemon](https://github.com/MusicPlayerDaemon/MPD)
+which can play, browse and search the streaming services Tidal and
+Qobuz from any MPD client, alone or together with local music:
+
+- [guide for Tidal](contrib/tidal/README.md)
+- [guide for Qobuz](contrib/qobuz/README.md)
+
+It is not affiliated with the MPD project, with Tidal or with Qobuz.
+Please do not report problems with these features to the MPD project.
+The rest of this file is the original one.
+
 # Music Player Daemon
 
 http://www.musicpd.org
