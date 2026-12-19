@@ -4,6 +4,7 @@
 #pragma once
 
 #include "lib/curl/AsyncRequest.hxx"
+#include "lib/curl/Slist.hxx"
 #include "lib/curl/StringHandler.hxx"
 #include "input/RemoteTagScanner.hxx"
 
@@ -12,6 +13,8 @@ class QobuzClient;
 class QobuzTagScanner final
 	: public RemoteTagScanner, Curl::StringResponseHandler
 {
+	CurlSlist request_headers;
+
 	Curl::AsyncRequest request;
 
 	RemoteTagHandler &handler;

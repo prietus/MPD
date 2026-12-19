@@ -5,6 +5,7 @@
 #include "QobuzLimits.hxx"
 #include "QobuzErrorParser.hxx"
 #include "QobuzClient.hxx"
+#include "lib/fmt/RuntimeError.hxx"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -52,7 +53,24 @@ QobuzTrackRequest::OnEnd()
 	    i == r.headers.end() || i->second.find("/json") == i->second.npos)
 		throw std::runtime_error("Not a JSON response from Qobuz");
 
-	handler.OnQobuzTrackSuccess(nlohmann::json::parse(r.body).at("url"sv).get<std::string>());
+	const auto j = nlohmann::json::parse(r.body);
+
+	const auto url = j.find("url"sv);
+	if (url == j.end() || !url->is_string()) {
+		/* no address, but the reason why: the track is not
+		   available in this country, not in this
+		   subscription, ... */
+		if (const auto i = j.find("restrictions"sv);
+		    i != j.end() && i->is_array() && !i->empty())
+			if (const auto code = i->front().find("code"sv);
+			    code != i->front().end() && code->is_string())
+				throw FmtRuntimeError("Qobuz does not let this account play this track: {}",
+						      code->get<std::string_view>());
+
+		throw std::runtime_error("Qobuz gave no address for this track");
+	}
+
+	handler.OnQobuzTrackSuccess(url->get<std::string>());
 }
 
 void

@@ -8,6 +8,7 @@
 #include "tag/Builder.hxx"
 #include "tag/Tag.hxx"
 
+#include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
 using std::string_view_literals::operator""sv;
@@ -30,6 +31,13 @@ QobuzTagScanner::QobuzTagScanner(QobuzClient &client,
 		 *this),
 	 handler(_handler)
 {
+	/* Qobuz gives the tags of a track only to a user who is
+	   logged in */
+	if (const auto session = client.PeekSession(); session.IsDefined()) {
+		request_headers.Append(fmt::format("X-User-Auth-Token:{}"sv,
+						   session.user_auth_token).c_str());
+		request.GetEasy().SetRequestHeaders(request_headers.Get());
+	}
 }
 
 QobuzTagScanner::~QobuzTagScanner() noexcept

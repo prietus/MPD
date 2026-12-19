@@ -11,12 +11,21 @@
 #include "input/FailingInputStream.hxx"
 #include "input/InputPlugin.hxx"
 #include "config/Block.hxx"
+#include "fs/AllocatedPath.hxx"
+#include "io/FileReader.hxx"
 #include "lib/crypto/MD5.hxx"
+#include "lib/fmt/PathFormatter.hxx"
+#include "lib/fmt/RuntimeError.hxx"
 #include "thread/Mutex.hxx"
+#include "util/SpanCast.hxx"
 #include "util/StringCompare.hxx"
 
+#include <nlohmann/json.hpp>
+
+#include <array>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 using std::string_view_literals::operator""sv;
 
@@ -52,6 +61,10 @@ public:
 	void Check() override {
 		if (error)
 			std::rethrow_exception(error);
+
+		/* this throws the error of a failed login or of a
+		   track which Qobuz refused */
+		ProxyInputStream::Check();
 	}
 
 private:
@@ -117,6 +130,68 @@ QobuzInputStream::OnQobuzTrackError(std::exception_ptr e) noexcept
 	Failed(e);
 }
 
+/**
+ * A session which was created outside of MPD, by somebody who logged
+ * in on Qobuz's web site: Qobuz does not let applications log in
+ * with a password any more.
+ */
+struct QobuzSessionFile {
+	std::string app_id, app_secret, user_auth_token;
+};
+
+/**
+ * The contents of the configured "session_file".  #QobuzClient
+ * refers to these strings, therefore they live as long as the plugin
+ * does.
+ */
+static QobuzSessionFile qobuz_session_file;
+
+/**
+ * Throws on error.
+ */
+static QobuzSessionFile
+LoadQobuzSessionFile(Path path)
+{
+	std::string json;
+
+	try {
+		FileReader reader{path};
+
+		while (true) {
+			std::array<std::byte, 4096> buffer;
+			const auto nbytes = reader.Read(buffer);
+			if (nbytes == 0)
+				break;
+
+			json.append(ToStringView(std::span{buffer}.first(nbytes)));
+
+			/* a session file is tiny; do not read some
+			   other file into memory */
+			if (json.size() > 65536)
+				throw std::runtime_error("File is too large");
+		}
+
+		const auto j = nlohmann::json::parse(json);
+
+		QobuzSessionFile s;
+		j.at("user_auth_token"sv).get_to(s.user_auth_token);
+		if (s.user_auth_token.empty())
+			throw std::runtime_error("user_auth_token is empty");
+
+		/* the application may as well be configured in
+		   mpd.conf */
+		if (const auto i = j.find("app_id"sv); i != j.end())
+			i->get_to(s.app_id);
+		if (const auto i = j.find("app_secret"sv); i != j.end())
+			i->get_to(s.app_secret);
+
+		return s;
+	} catch (...) {
+		std::throw_with_nested(FmtRuntimeError("Failed to load Qobuz session file {:?}",
+						       path));
+	}
+}
+
 static void
 InitQobuzInput(EventLoop &event_loop, const ConfigBlock &block)
 {
@@ -125,11 +200,19 @@ InitQobuzInput(EventLoop &event_loop, const ConfigBlock &block)
 	const char *base_url = block.GetBlockValue("base_url",
 						   "https://www.qobuz.com/api.json/0.2/");
 
+	const auto session_path = block.GetPath("session_file");
+	if (!session_path.IsNull())
+		qobuz_session_file = LoadQobuzSessionFile(session_path);
+
 	const char *app_id = block.GetBlockValue("app_id");
+	if (app_id == nullptr && !qobuz_session_file.app_id.empty())
+		app_id = qobuz_session_file.app_id.c_str();
 	if (app_id == nullptr)
 		throw PluginUnconfigured("No Qobuz app_id configured");
 
 	const char *app_secret = block.GetBlockValue("app_secret");
+	if (app_secret == nullptr && !qobuz_session_file.app_secret.empty())
+		app_secret = qobuz_session_file.app_secret.c_str();
 	if (app_secret == nullptr)
 		throw PluginUnconfigured("No Qobuz app_secret configured");
 
@@ -138,12 +221,15 @@ InitQobuzInput(EventLoop &event_loop, const ConfigBlock &block)
 
 	const char *username = block.GetBlockValue("username");
 	const char *email = block.GetBlockValue("email");
-	if (username == nullptr && email == nullptr)
-		throw PluginUnconfigured("No Qobuz username configured");
-
 	const char *password = block.GetBlockValue("password");
-	if (password == nullptr)
-		throw PluginUnconfigured("No Qobuz password configured");
+
+	if (session_path.IsNull()) {
+		if (username == nullptr && email == nullptr)
+			throw PluginUnconfigured("No Qobuz session_file or username configured");
+
+		if (password == nullptr)
+			throw PluginUnconfigured("No Qobuz password configured");
+	}
 
 	const char *format_id = block.GetBlockValue("format_id", "5");
 
@@ -151,7 +237,8 @@ InitQobuzInput(EventLoop &event_loop, const ConfigBlock &block)
 				       app_id, app_secret,
 				       device_manufacturer_id,
 				       username, email, password,
-				       format_id);
+				       format_id,
+				       QobuzSession{qobuz_session_file.user_auth_token});
 }
 
 static void

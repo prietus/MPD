@@ -486,8 +486,17 @@ in the form ``qobuz://track/ID``, e.g.:
      - The Qobuz application id.
    * - **app_secret SECRET**
      - The Qobuz application secret.
+   * - **session_file PATH**
+     - A JSON file with the session of a user who is already logged
+       in: the member ``user_auth_token`` is required; ``app_id`` and
+       ``app_secret`` are optional and are used unless these settings
+       are specified.  The file contains credentials and should be
+       readable only by the user running :program:`MPD`.  With this
+       setting, ``username`` and ``password`` are not needed.
    * - **username USERNAME**
-     - The Qobuz user name.
+     - The Qobuz user name.  It is only used without
+       ``session_file``; logging in with a password may be rejected
+       by Qobuz.
    * - **password PASSWORD**
      - The Qobuz password.
    * - **format_id N**

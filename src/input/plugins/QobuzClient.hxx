@@ -67,7 +67,8 @@ public:
 		    const char *_device_manufacturer_id,
 		    const char *_username, const char *_email,
 		    const char *_password,
-		    const char *_format_id);
+		    const char *_format_id,
+		    QobuzSession &&_session);
 
 	const char *GetFormatId() const noexcept {
 		return format_id;
@@ -99,6 +100,16 @@ public:
 	 * Throws on error.
 	 */
 	QobuzSession GetSession() const;
+
+	/**
+	 * Like GetSession(), but returns an undefined session if
+	 * there is none (yet), instead of throwing.
+	 */
+	[[gnu::pure]]
+	QobuzSession PeekSession() const noexcept {
+		const std::lock_guard protect{mutex};
+		return session;
+	}
 
 	std::string MakeUrl(const char *object, const char *method,
 			    const Curl::Headers &query) const noexcept;
