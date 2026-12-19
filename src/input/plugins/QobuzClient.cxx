@@ -148,7 +148,7 @@ QobuzClient::InvokeHandlers() noexcept
 		handlers.pop_front();
 
 		/* RemoveLoginHandler() waits until this call returns */
-		assert(invoking_handler = nullptr);
+		assert(invoking_handler == nullptr);
 		invoking_handler = &h;
 
 		{
