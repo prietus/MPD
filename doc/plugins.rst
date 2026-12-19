@@ -573,7 +573,8 @@ To browse and search Qobuz, use the :ref:`qobuz database plugin
        ``app_secret`` are optional and are used unless these settings
        are specified.  The file contains credentials and should be
        readable only by the user running :program:`MPD`.  With this
-       setting, ``username`` and ``password`` are not needed.
+       setting, ``username`` and ``password`` are not needed.  The
+       script :file:`contrib/qobuz-login.py` creates such a file.
    * - **username USERNAME**
      - The Qobuz user name.  It is only used without
        ``session_file``; logging in with a password may be rejected

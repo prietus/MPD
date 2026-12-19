@@ -1,6 +1,6 @@
 # MPD with Tidal
 
-This branch adds two plugins to MPD:
+This fork adds two plugins to MPD:
 
 - an *input* plugin which plays songs from Tidal (up to 24 bit / 192 kHz)
 - a *database* plugin which allows any MPD client to browse and search
@@ -10,6 +10,9 @@ You need a paid Tidal account.  The plugins use an API which is not
 officially documented by Tidal and may stop working at any time.  This
 is not affiliated with Tidal or with the MPD project; please check
 whether Tidal's terms of use allow this in your case.
+
+The same build also supports Qobuz, see the
+[guide for Qobuz](../qobuz/README.md).
 
 ## 1. Build
 
@@ -27,9 +30,9 @@ latter two).  Other libraries are optional, see
 [the MPD manual](https://mpd.readthedocs.io/en/latest/user.html#compiling-from-source),
 which also lists the packages for Debian.  Then:
 
-    git clone -b tidal-oauth https://github.com/prietus/MPD.git
+    git clone https://github.com/prietus/MPD.git
     cd MPD
-    meson setup output/release --buildtype=debugoptimized -Db_ndebug=true -Dtidal=enabled -Did3tag=enabled
+    meson setup output/release --buildtype=debugoptimized -Db_ndebug=true -Dtidal=enabled -Dqobuz=enabled -Did3tag=enabled
     ninja -C output/release
 
 Missing small libraries (e.g. nlohmann_json and libid3tag) are
