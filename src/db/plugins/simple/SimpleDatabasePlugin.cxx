@@ -7,6 +7,7 @@
 #include "Mount.hxx"
 #include "db/DatabasePlugin.hxx"
 #include "db/plugins/tidal/TidalDatabasePlugin.hxx"
+#include "db/plugins/qobuz/QobuzDatabasePlugin.hxx"
 #include "event/PendingOperation.hxx"
 #include "db/Selection.hxx"
 #include "song/Filter.hxx"
@@ -26,7 +27,7 @@
 #include "io/FileOutputStream.hxx"
 #include "fs/FileInfo.hxx"
 #include "fs/Traits.hxx"
-#include "input/Features.h" // for ENABLE_TIDAL
+#include "input/Features.h" // for ENABLE_TIDAL, ENABLE_QOBUZ
 #include "config/Block.hxx"
 #include "fs/FileSystem.hxx"
 #include "lib/fmt/SystemError.hxx"
@@ -55,12 +56,20 @@ inline SimpleDatabase::SimpleDatabase(EventLoop &_main_event_loop,
 #endif
 	 hide_playlist_targets(block.GetBlockValue("hide_playlist_targets", true)),
 	 tidal_directory(block.GetBlockValue("tidal_directory", "")),
+	 qobuz_directory(block.GetBlockValue("qobuz_directory", "")),
 	 main_event_loop(&_main_event_loop),
 	 listener(&_listener)
 {
 	if (!tidal_directory.empty() &&
 	    !PathTraitsUTF8::IsValidFilename(tidal_directory))
 		throw std::runtime_error("Bad \"tidal_directory\" setting");
+
+	if (!qobuz_directory.empty() &&
+	    !PathTraitsUTF8::IsValidFilename(qobuz_directory))
+		throw std::runtime_error("Bad \"qobuz_directory\" setting");
+
+	if (!qobuz_directory.empty() && qobuz_directory == tidal_directory)
+		throw std::runtime_error("\"qobuz_directory\" and \"tidal_directory\" must be different");
 
 	if (path.IsNull())
 		throw std::runtime_error("No \"path\" parameter specified");
@@ -193,6 +202,27 @@ SimpleDatabase::Open()
 			throw;
 		}
 	}
+
+	if (!qobuz_directory.empty()) {
+		try {
+			MountQobuz();
+		} catch (...) {
+			delete root;
+			throw;
+		}
+	}
+}
+
+void
+SimpleDatabase::MountQobuz()
+{
+#ifdef ENABLE_QOBUZ
+	auto db = CreateMountedQobuzDatabase(*main_event_loop, *listener);
+	db->Open();
+	Mount(qobuz_directory.c_str(), std::move(db));
+#else
+	throw std::runtime_error("Qobuz support is disabled");
+#endif
 }
 
 void
@@ -350,6 +380,38 @@ SimpleDatabase::PrefetchTidal(const DatabaseSelection &selection,
 }
 
 void
+SimpleDatabase::PrefetchQobuz(const DatabaseSelection &selection,
+			      bool want_songs) const
+{
+#ifndef ENABLE_QOBUZ
+	(void)selection;
+	(void)want_songs;
+#else
+	if (!ScopeAllowPending::IsAllowed() || qobuz_directory.empty() ||
+	    !selection.uri.empty() || !selection.recursive || !want_songs)
+		return;
+
+	const Database *db;
+
+	{
+		const ScopeDatabaseLock protect;
+		const auto *directory = root->FindChild(qobuz_directory);
+		if (directory == nullptr || !directory->IsMount())
+			return;
+
+		db = directory->mounted_database.get();
+	}
+
+	/* like WalkMount() */
+	SongFilter filter;
+	if (selection.filter != nullptr)
+		filter = selection.filter->WithoutBasePrefix(qobuz_directory);
+
+	PrefetchQobuzDatabase(*db, DatabaseSelection{"", true, selection.filter != nullptr ? &filter : nullptr});
+#endif
+}
+
+void
 SimpleDatabase::Visit(const DatabaseSelection &selection,
 		      VisitDirectory visit_directory,
 		      VisitSong visit_song,
@@ -358,6 +420,7 @@ SimpleDatabase::Visit(const DatabaseSelection &selection,
 	/* must be done before the visitor is called for the first
 	   (local) song */
 	PrefetchTidal(selection, !!visit_song);
+	PrefetchQobuz(selection, !!visit_song);
 
 	ScopeDatabaseLock protect;
 
@@ -425,7 +488,7 @@ RecursiveMap<std::string>
 SimpleDatabase::CollectUniqueTags(const DatabaseSelection &selection,
 				  std::span<const TagType> tag_types) const
 {
-	if (tidal_directory.empty() ||
+	if ((tidal_directory.empty() && qobuz_directory.empty()) ||
 	    !selection.uri.empty() || !selection.recursive)
 		return ::CollectUniqueTags(*this, selection, tag_types);
 

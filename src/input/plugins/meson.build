@@ -50,6 +50,7 @@ if enable_qobuz
   input_plugins_sources += [
     'QobuzClient.cxx',
     'QobuzErrorParser.cxx',
+    'QobuzJson.cxx',
     'QobuzLoginRequest.cxx',
     'QobuzTrackRequest.cxx',
     'QobuzTagScanner.cxx',

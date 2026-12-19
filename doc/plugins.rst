@@ -35,6 +35,10 @@ The default plugin. Stores a copy of the database in memory. A file is used for 
        directory with this name.  Searches and lists of artists and
        albums include both local songs and those from Tidal.  If
        Tidal is not available, only local songs are shown.
+   * - **qobuz_directory NAME**
+     - Show the :ref:`qobuz database <qobuz_database>` as a top-level
+       directory with this name, like ``tidal_directory`` does it for
+       Tidal.  Both settings can be used at the same time.
 
 proxy
 -----
@@ -194,6 +198,78 @@ account:
 The stored playlist ``Tidal Favorites`` contains the favorite tracks;
 adding or removing songs changes the user's favorites. It can not be
 reordered, cleared, renamed or deleted.
+
+.. _qobuz_database:
+
+qobuz
+-----
+
+Provides access to the catalog of the commercial streaming service
+Qobuz. It uses the session of the :ref:`qobuz input plugin
+<input_qobuz>`, which must be configured with a ``session_file``:
+
+.. code-block:: none
+
+    input {
+        plugin "qobuz"
+        session_file "~/.config/mpd/qobuz.json"
+        format_id "27"
+    }
+
+    database {
+        plugin "qobuz"
+    }
+
+This plugin has no settings. To combine it with a local music
+directory, use the ``simple`` plugin with the setting
+``qobuz_directory`` instead.
+
+- :file:`Albums`, :file:`Artists` and :file:`Tracks` contain the
+  favorites of the user, and :file:`Playlists` contains their own
+  playlists and the ones they have subscribed to.
+- Each artist directory contains the artist's albums (their names
+  begin with the year) and the directories :file:`Compilations`,
+  :file:`Live` and :file:`Singles & EPs`.
+- :file:`Discover` contains some of Qobuz's own lists of albums
+  (:file:`New Releases`, :file:`Most Streamed`, :file:`Press Awards`,
+  :file:`Qobuzissime`, :file:`Ideal Discography`) and its
+  :file:`Playlists`.
+- The directories :file:`Album/ID` and :file:`Artist/ID` (which are
+  not listed) contain the album and the artist with the given id,
+  even if they are not favorites of the user, e.g. ``mpc add
+  Qobuz/Album/5099749522428``.
+- The commands ``readpicture`` and ``albumart`` provide the album
+  cover.
+- Searching covers the whole Qobuz catalog (but only the first 100
+  tracks which Qobuz finds are shown). Tags which are unknown to
+  Qobuz's search, such as the genre, are only looked up in the user's
+  favorites.
+- ``find artist NAME`` loads the albums of that artist, but not more
+  than 100 of them at a time; ``list album artist NAME`` lists them
+  all.
+- Listing all artists or albums (e.g. for the "media library" of a
+  client) or all songs is limited to the user's favorites; for a given
+  artist, all albums are shown.
+- Tracks which Qobuz does not offer for streaming are omitted.
+
+The tag ``comment`` of all songs is ``QOBUZ`` or ``QOBUZ HI-RES`` (if
+Qobuz offers the song with more than CD quality), even if this tag is
+disabled in :ref:`metadata_to_use <metadata_to_use>`.  Clients can use
+it to distinguish them from other songs.  Whether a song is really
+played in that quality depends on the setting ``format_id`` of the
+input plugin and on the subscription.
+
+Nothing is stored on disk, but responses are cached in memory: those
+which depend on the user's account, Qobuz's lists and search results
+for 10 minutes, others for one day. The command ``update`` discards
+the cache.
+
+While a command is waiting for a response from Qobuz, other clients
+are not blocked. Since loading all albums of an artist can take
+several seconds, the timeouts of clients may need to be increased.
+
+The collection and the playlists can not be modified with this
+plugin.
 
 Storage plugins
 ===============
@@ -466,6 +542,8 @@ used.  Example:
     mpc add smb://servername/sharename/filename.ogg
     mpc add smb://username:password@servername/sharename/filename.ogg
 
+.. _input_qobuz:
+
 qobuz
 -----
 
@@ -474,7 +552,10 @@ in the form ``qobuz://track/ID``, e.g.:
 
 .. code-block:: none
 
-    mpc add qobuz://track/23601296
+    mpc add qobuz://track/13176083
+
+To browse and search Qobuz, use the :ref:`qobuz database plugin
+<qobuz_database>`.
 
 .. list-table::
    :widths: 20 80

@@ -74,6 +74,17 @@ public:
 		return format_id;
 	}
 
+	/**
+	 * The address of the API, ending with a slash.
+	 */
+	const char *GetBaseUrl() const noexcept {
+		return base_url;
+	}
+
+	const char *GetAppId() const noexcept {
+		return app_id;
+	}
+
 	[[gnu::pure]]
 	CurlGlobal &GetCurl() noexcept;
 

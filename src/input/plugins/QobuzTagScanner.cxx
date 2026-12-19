@@ -5,7 +5,7 @@
 #include "QobuzLimits.hxx"
 #include "QobuzErrorParser.hxx"
 #include "QobuzClient.hxx"
-#include "tag/Builder.hxx"
+#include "QobuzJson.hxx"
 #include "tag/Tag.hxx"
 
 #include <fmt/format.h>
@@ -45,34 +45,6 @@ QobuzTagScanner::~QobuzTagScanner() noexcept
 	request.StopIndirect();
 }
 
-static void
-from_json(const nlohmann::json &j, Tag &tag)
-{
-	TagBuilder b;
-
-	if (auto i = j.find("duration"sv); i != j.end())
-		b.SetDuration(SignedSongTime::FromS(i->get<unsigned>()));
-
-	if (auto i = j.find("title"sv); i != j.end())
-		b.AddItem(TAG_TITLE, i->get<std::string_view>());
-
-	if (const auto a = j.find("album"sv); a != j.end()) {
-		if (auto i = a->find("title"sv); i != a->end())
-			b.AddItem(TAG_ALBUM, i->get<std::string_view>());
-
-		if (auto i = a->find("artist"sv); i != a->end())
-			b.AddItem(TAG_ALBUM_ARTIST, i->at("name"sv).get<std::string_view>());
-	}
-
-	if (auto i = j.find("composer"sv); i != j.end())
-		b.AddItem(TAG_COMPOSER, i->at("name"sv).get<std::string_view>());
-
-	if (auto i = j.find("performer"sv); i != j.end())
-		b.AddItem(TAG_PERFORMER, i->at("name"sv).get<std::string_view>());
-
-	b.Commit(tag);
-}
-
 void
 QobuzTagScanner::OnEnd()
 {
@@ -84,7 +56,8 @@ QobuzTagScanner::OnEnd()
 	    i == r.headers.end() || i->second.find("/json") == i->second.npos)
 		throw std::runtime_error("Not a JSON response from Qobuz");
 
-	handler.OnRemoteTag(nlohmann::json::parse(r.body));
+	/* the same tags as the "qobuz" database plugin */
+	handler.OnRemoteTag(QobuzJson::MakeTrackTag(nlohmann::json::parse(r.body)));
 }
 
 void

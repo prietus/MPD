@@ -18,7 +18,8 @@
 #include "db/Features.hxx" // for ENABLE_DATABASE
 #include "db/Interface.hxx"
 #include "db/plugins/tidal/Glue.hxx"
-#include "input/Features.h" // for ENABLE_TIDAL
+#include "db/plugins/qobuz/Glue.hxx"
+#include "input/Features.h" // for ENABLE_TIDAL, ENABLE_QOBUZ
 #include "song/LightSong.hxx"
 #include "storage/StorageInterface.hxx"
 #include "fs/AllocatedPath.hxx"
@@ -361,19 +362,58 @@ read_db_art(Client &client, Response &r, std::string_view uri, const uint64_t of
 }
 #endif
 
-#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
+#if defined(ENABLE_DATABASE) && (defined(ENABLE_TIDAL) || defined(ENABLE_QOBUZ))
 
 /**
- * Send (a part of) the cover of a Tidal track.
+ * Is this a track of a streaming service whose database plugin
+ * provides the covers?
+ */
+[[gnu::pure]]
+static bool
+IsStreamingTrack(std::string_view uri) noexcept
+{
+#ifdef ENABLE_TIDAL
+	if (IsTidalTrack(uri))
+		return true;
+#endif
+
+#ifdef ENABLE_QOBUZ
+	if (IsQobuzTrack(uri))
+		return true;
+#endif
+
+	return false;
+}
+
+/**
+ * @param uri a URI accepted by IsStreamingTrack()
+ */
+static std::string_view
+ReadStreamingCover(std::string_view uri)
+{
+#ifdef ENABLE_QOBUZ
+	if (IsQobuzTrack(uri))
+		return ReadQobuzCover(uri);
+#endif
+
+#ifdef ENABLE_TIDAL
+	return ReadTidalCover(uri);
+#else
+	return {};
+#endif
+}
+
+/**
+ * Send (a part of) the cover of a Tidal or Qobuz track.
  *
  * @param type send the MIME type?
  * @return false if there is no cover
  */
 static bool
-PrintTidalCover(Response &r, std::string_view uri, std::size_t offset,
-		bool type)
+PrintStreamingCover(Response &r, std::string_view uri, std::size_t offset,
+		    bool type)
 {
-	auto image = ReadTidalCover(uri);
+	auto image = ReadStreamingCover(uri);
 	if (image.empty())
 		return false;
 
@@ -399,9 +439,9 @@ handle_album_art(Client &client, Request args, Response &r)
 	const char *uri = args.front();
 	size_t offset = args.ParseUnsigned(1);
 
-#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
-	if (IsTidalTrack(uri)) {
-		if (PrintTidalCover(r, uri, offset, false))
+#if defined(ENABLE_DATABASE) && (defined(ENABLE_TIDAL) || defined(ENABLE_QOBUZ))
+	if (IsStreamingTrack(uri)) {
+		if (PrintStreamingCover(r, uri, offset, false))
 			return CommandResult::OK;
 
 		r.Error(ACK_ERROR_NO_EXIST, "No file exists");
@@ -495,9 +535,9 @@ handle_read_picture(Client &client, Request args, Response &r)
 	const char *const uri = args.front();
 	const size_t offset = args.ParseUnsigned(1);
 
-#if defined(ENABLE_DATABASE) && defined(ENABLE_TIDAL)
-	if (IsTidalTrack(uri)) {
-		PrintTidalCover(r, uri, offset, true);
+#if defined(ENABLE_DATABASE) && (defined(ENABLE_TIDAL) || defined(ENABLE_QOBUZ))
+	if (IsStreamingTrack(uri)) {
+		PrintStreamingCover(r, uri, offset, true);
 		return CommandResult::OK;
 	}
 #endif

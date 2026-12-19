@@ -63,6 +63,12 @@ class SimpleDatabase : public Database {
 	const std::string tidal_directory;
 
 	/**
+	 * If not empty, then Open() mounts the "qobuz" database in a
+	 * directory with this name.
+	 */
+	const std::string qobuz_directory;
+
+	/**
 	 * These are not set for mounted instances.
 	 */
 	EventLoop *const main_event_loop = nullptr;
@@ -161,6 +167,11 @@ private:
 	void MountTidal();
 
 	/**
+	 * Throws on error.
+	 */
+	void MountQobuz();
+
+	/**
 	 * Returns all mounted databases (only at the top level).
 	 */
 	std::vector<Database *> LockGetMounts() const noexcept;
@@ -171,6 +182,12 @@ private:
 	 * is not yet available.
 	 */
 	void PrefetchTidal(const DatabaseSelection &selection,
+			   bool want_songs) const;
+
+	/**
+	 * Like PrefetchTidal(), but for the mounted "qobuz" database.
+	 */
+	void PrefetchQobuz(const DatabaseSelection &selection,
 			   bool want_songs) const;
 
 	DatabasePtr LockUmountSteal(const char *uri) noexcept;

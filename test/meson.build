@@ -408,6 +408,25 @@ if enable_tidal
   )
 endif
 
+if enable_qobuz and enable_database
+  test(
+    'TestQobuzDatabase',
+    executable(
+      'TestQobuzDatabase',
+      'TestQobuzDatabase.cxx',
+      include_directories: inc,
+      dependencies: [
+        db_plugins_dep,
+        song_dep,
+        icu_dep,
+        nlohmann_json_dep,
+        gtest_dep,
+      ],
+    ),
+    protocol: 'gtest',
+  )
+endif
+
 if enable_tidal and enable_database
   test(
     'TestTidalDatabase',

@@ -51,11 +51,12 @@ public:
 	}
 };
 
-#include "input/Features.h" // for ENABLE_TIDAL
+#include "input/Features.h" // for ENABLE_TIDAL, ENABLE_QOBUZ
 
-/* the UPnP database plugin refers to this method; the Tidal database
-   plugin brings the whole input library, with the real one */
-#if defined(ENABLE_UPNP) && !defined(ENABLE_TIDAL)
+/* the UPnP database plugin refers to this method; the Tidal and
+   Qobuz database plugins bring the whole input library, with the
+   real one */
+#if defined(ENABLE_UPNP) && !defined(ENABLE_TIDAL) && !defined(ENABLE_QOBUZ)
 #include "input/InputStream.hxx"
 size_t
 InputStream::LockRead(std::span<std::byte>)

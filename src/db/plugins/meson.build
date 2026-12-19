@@ -40,6 +40,20 @@ if enable_tidal
   tidal_db_deps += [input_glue_dep, curl_dep, nlohmann_json_dep, song_dep]
 endif
 
+qobuz_db_deps = []
+if enable_qobuz
+  db_plugins_sources += [
+    'qobuz/Cache.cxx',
+    'qobuz/Catalog.cxx',
+    'qobuz/Fetch.cxx',
+    'qobuz/Names.cxx',
+    'qobuz/PendingFetch.cxx',
+    'qobuz/Query.cxx',
+    'qobuz/QobuzDatabasePlugin.cxx',
+  ]
+  qobuz_db_deps += [input_glue_dep, curl_dep, nlohmann_json_dep, song_dep]
+endif
+
 libmpdclient_dep = dependency('libmpdclient', version: '>= 2.15', required: get_option('libmpdclient'))
 conf.set('ENABLE_LIBMPDCLIENT', libmpdclient_dep.found())
 if libmpdclient_dep.found()
@@ -53,6 +67,7 @@ db_plugins = static_library(
   dependencies: [
     upnp_dep,
     tidal_db_deps,
+    qobuz_db_deps,
     pcre_dep,
     libmpdclient_dep,
     log_dep,
@@ -66,6 +81,7 @@ db_plugins_dep = declare_dependency(
   dependencies: [
     db_api_dep,
     tidal_db_deps,
+    qobuz_db_deps,
     storage_api_dep,
     config_dep,
   ],

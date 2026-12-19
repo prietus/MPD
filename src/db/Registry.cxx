@@ -8,7 +8,8 @@
 #include "plugins/ProxyDatabasePlugin.hxx"
 #include "plugins/upnp/UpnpDatabasePlugin.hxx"
 #include "plugins/tidal/TidalDatabasePlugin.hxx"
-#include "input/Features.h" // for ENABLE_TIDAL
+#include "plugins/qobuz/QobuzDatabasePlugin.hxx"
+#include "input/Features.h" // for ENABLE_TIDAL, ENABLE_QOBUZ
 
 #include <string.h>
 
@@ -22,6 +23,9 @@ constinit const DatabasePlugin *const database_plugins[] = {
 #endif
 #ifdef ENABLE_TIDAL
 	&tidal_db_plugin,
+#endif
+#ifdef ENABLE_QOBUZ
+	&qobuz_db_plugin,
 #endif
 	nullptr
 };

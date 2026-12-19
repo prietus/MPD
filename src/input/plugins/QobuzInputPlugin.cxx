@@ -31,6 +31,12 @@ using std::string_view_literals::operator""sv;
 
 static QobuzClient *qobuz_client;
 
+QobuzClient *
+GetQobuzClient() noexcept
+{
+	return qobuz_client;
+}
+
 class QobuzInputStream final
 	: public ProxyInputStream, QobuzSessionHandler, QobuzTrackHandler {
 
@@ -245,6 +251,7 @@ static void
 FinishQobuzInput() noexcept
 {
 	delete qobuz_client;
+	qobuz_client = nullptr;
 }
 
 [[gnu::pure]]
