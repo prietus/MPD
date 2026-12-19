@@ -157,6 +157,9 @@ FilteredAudioOutput::Configure(const ConfigBlock &block,
 
 	/* create the normalization filter (if configured) */
 
+	extra_filters = defaults.normalize ||
+		*block.GetBlockValue(AUDIO_FILTERS, "") != 0;
+
 	if (defaults.normalize) {
 		prepared_filter = ChainFilters(std::move(prepared_filter),
 					       autoconvert_filter_new(normalize_filter_prepare()),
@@ -188,7 +191,7 @@ FilteredAudioOutput::Setup(EventLoop &mixer_event_loop,
 	    !config_audio_format.IsFullyDefined())
 		throw std::runtime_error("Need full audio format specification");
 
-	const auto mixer_type = audio_output_mixer_type(block, defaults);
+	mixer_type = audio_output_mixer_type(block, defaults);
 
 	/* create the replay_gain filter */
 
@@ -236,7 +239,8 @@ FilteredAudioOutput::Setup(EventLoop &mixer_event_loop,
 	} else if (!StringIsEqual(replay_gain_handler, "software") &&
 		   prepared_replay_gain_filter != nullptr) {
 		throw std::runtime_error("Invalid \"replay_gain_handler\" value");
-	}
+	} else
+		software_replay_gain = prepared_replay_gain_filter != nullptr;
 
 	/* the "convert" filter must be the last one in the chain */
 

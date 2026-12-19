@@ -12,6 +12,7 @@
 #include "mixer/plugins/SoftwareMixerPlugin.hxx"
 #include "filter/Prepared.hxx"
 #include "filter/plugins/ConvertFilterPlugin.hxx"
+#include "ReplayGainMode.hxx"
 #include "util/StringBuffer.hxx"
 #include "Log.hxx"
 
@@ -37,6 +38,39 @@ std::map<std::string, std::string, std::less<>>
 FilteredAudioOutput::GetAttributes() const noexcept
 {
 	return output->GetAttributes();
+}
+
+bool
+FilteredAudioOutput::ChangesSamples(ReplayGainMode replay_gain_mode) const noexcept
+{
+	if (extra_filters)
+		return true;
+
+	if (software_replay_gain && replay_gain_mode != ReplayGainMode::OFF)
+		/* the gain may be none at all for this song, but
+		   that is not known here */
+		return true;
+
+	if (mixer_type == MixerType::SOFTWARE) {
+		/* at 100%, the software volume lets the samples
+		   pass as they are */
+		if (mixer == nullptr)
+			return true;
+
+		try {
+			return mixer->LockGetVolume() != 100;
+		} catch (...) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool
+FilteredAudioOutput::IsDirect() const noexcept
+{
+	return output->IsDirect();
 }
 
 void

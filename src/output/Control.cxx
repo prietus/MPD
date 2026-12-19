@@ -7,6 +7,7 @@
 #include "Domain.hxx"
 #include "lib/fmt/ExceptionFormatter.hxx"
 #include "mixer/Mixer.hxx"
+#include "pcm/Lossless.hxx"
 #include "config/Block.hxx"
 #include "Log.hxx"
 
@@ -61,6 +62,29 @@ std::map<std::string, std::string, std::less<>>
 AudioOutputControl::GetAttributes() const noexcept
 {
 	return output->GetAttributes();
+}
+
+std::optional<AudioOutputSignal>
+AudioOutputControl::LockGetSignal() const noexcept
+{
+	AudioOutputSignal signal;
+	ReplayGainMode replay_gain_mode;
+
+	{
+		const std::lock_guard lock{mutex};
+		if (!open || !source.IsOpen())
+			return std::nullopt;
+
+		signal.in_audio_format = source.GetInputAudioFormat();
+		signal.out_audio_format = output->out_audio_format;
+		replay_gain_mode = source.GetReplayGainMode();
+	}
+
+	signal.intact = IsLosslessConversion(signal.in_audio_format,
+					     signal.out_audio_format) &&
+		output->IsDirect() &&
+		!output->ChangesSamples(replay_gain_mode);
+	return signal;
 }
 
 void

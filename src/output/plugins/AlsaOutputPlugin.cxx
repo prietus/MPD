@@ -226,6 +226,12 @@ class AlsaOutput final
 	bool hw_can_pause = false;
 
 	/**
+	 * Is the PCM which is open the hardware itself (and not a
+	 * plugin of ALSA which may convert, resample or mix)?
+	 */
+	std::atomic_bool direct = false;
+
+	/**
 	 * Set to true from a real-time thread to ask the output
 	 * thread to log an xrun which required the producer to
 	 * generate silence.
@@ -263,6 +269,10 @@ private:
 
 	std::map<std::string, std::string, std::less<>> GetAttributes() const noexcept override;
 	void SetAttribute(std::string &&name, std::string &&value) override;
+
+	bool IsDirect() const noexcept override {
+		return direct.load(std::memory_order_relaxed);
+	}
 
 	void Enable() override;
 	void Disable() noexcept override;
@@ -747,6 +757,9 @@ AlsaOutput::Open(AudioFormat &audio_format)
 			 audio_format.channels,
 			 params);
 
+	direct.store(snd_pcm_type(pcm) == SND_PCM_TYPE_HW,
+		     std::memory_order_relaxed);
+
 	in_frame_size = audio_format.GetFrameSize();
 	out_frame_size = pcm_export->GetOutputFrameSize();
 
@@ -1101,6 +1114,8 @@ AlsaOutput::Close() noexcept
 		UnregisterSockets();
 		silence_timer.Cancel();
 	});
+
+	direct.store(false, std::memory_order_relaxed);
 
 	period_buffer.Free();
 	ring_buffer = {};

@@ -17,6 +17,7 @@
 #include <exception>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 enum class ReplayGainMode : uint8_t;
@@ -26,6 +27,28 @@ struct ConfigBlock;
 class MusicPipe;
 class Mixer;
 class AudioOutputClient;
+
+/**
+ * What an open output is doing with the audio it gets.
+ */
+struct AudioOutputSignal {
+	/**
+	 * The format in which the output gets the audio from the
+	 * player.
+	 */
+	AudioFormat in_audio_format;
+
+	/**
+	 * The format in which the device gets it.
+	 */
+	AudioFormat out_audio_format;
+
+	/**
+	 * Does the hardware get all the bits of the samples which
+	 * the output got from the player, and nothing else?
+	 */
+	bool intact;
+};
 
 /**
  * Controller for an #AudioOutput and its output thread.
@@ -430,6 +453,13 @@ public:
 
 	std::map<std::string, std::string, std::less<>> GetAttributes() const noexcept;
 	void SetAttribute(std::string &&name, std::string &&value);
+
+	/**
+	 * What the output is doing with the audio right now, or
+	 * std::nullopt if it is not open.
+	 */
+	[[gnu::pure]]
+	std::optional<AudioOutputSignal> LockGetSignal() const noexcept;
 
 	/**
 	 * Disables the device and wait for completion.

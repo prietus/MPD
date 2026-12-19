@@ -4,10 +4,12 @@
 #pragma once
 
 #include "mixer/Listener.hxx"
+#include "mixer/Type.hxx"
 #include "pcm/AudioFormat.hxx"
 #include "filter/Observer.hxx"
 
 #include <chrono>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <span>
@@ -24,6 +26,7 @@ class AudioOutput;
 struct AudioOutputDefaults;
 struct ReplayGainConfig;
 struct Tag;
+enum class ReplayGainMode : uint8_t;
 
 struct FilteredAudioOutput final : MixerListener {
 	const char *const plugin_name;
@@ -58,6 +61,24 @@ public:
 	 * to this object.
 	 */
 	MixerListener *mixer_listener = nullptr;
+
+	/**
+	 * How the volume of this output is set.
+	 */
+	MixerType mixer_type = MixerType::NONE;
+
+	/**
+	 * Are there filters other than those for replay gain, the
+	 * software volume and the conversion to the format of the
+	 * device?
+	 */
+	bool extra_filters = false;
+
+	/**
+	 * Does this output apply replay gain to the samples (and not
+	 * with the hardware mixer, or not at all)?
+	 */
+	bool software_replay_gain = false;
 
 	/**
 	 * The configured audio format.
@@ -165,6 +186,23 @@ public:
 
 	std::map<std::string, std::string, std::less<>> GetAttributes() const noexcept;
 	void SetAttribute(std::string &&name, std::string &&value);
+
+	/**
+	 * Does something in this output change the samples, whatever
+	 * their format is: a filter, replay gain, or a software
+	 * volume other than 100%?  The conversion to the format of
+	 * the device is not considered here.
+	 *
+	 * This method is thread-safe.
+	 */
+	[[gnu::pure]]
+	bool ChangesSamples(ReplayGainMode replay_gain_mode) const noexcept;
+
+	/**
+	 * See AudioOutput::IsDirect().
+	 */
+	[[gnu::pure]]
+	bool IsDirect() const noexcept;
 
 	/**
 	 * Throws on error.

@@ -118,6 +118,10 @@ public:
 		replay_gain_mode = _mode;
 	}
 
+	ReplayGainMode GetReplayGainMode() const noexcept {
+		return replay_gain_mode;
+	}
+
 	bool IsOpen() const {
 		return in_audio_format.IsDefined();
 	}

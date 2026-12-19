@@ -9,6 +9,7 @@
 #include "client/Client.hxx"
 #include "client/Response.hxx"
 #include "Partition.hxx"
+#include "player/Control.hxx"
 #include "protocol/IdleFlags.hxx"
 #include "util/CharUtil.hxx"
 #include "util/StringVerify.hxx"
@@ -90,6 +91,13 @@ handle_devices(Client &client, [[maybe_unused]] Request args, Response &r)
 {
 	assert(args.empty());
 
-	printAudioDevices(r, client.GetPartition().outputs);
+	auto &partition = client.GetPartition();
+	const auto player_status = partition.pc.LockGetStatus();
+
+	printAudioDevices(r, partition.outputs,
+			  player_status.state != PlayerState::STOP
+			  ? player_status.audio_format
+			  : AudioFormat::Undefined(),
+			  partition.pc.GetCrossFade() > FloatDuration::zero());
 	return CommandResult::OK;
 }

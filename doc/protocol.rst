@@ -1912,8 +1912,10 @@ Audio output devices
         outputid: 0
         outputname: My ALSA Device
         plugin: alsa
-        outputenabled: 0
+        outputenabled: 1
         attribute: dop=0
+        audio: 44100:16:2
+        bitperfect: 1
         OK
 
     Return information:
@@ -1921,6 +1923,23 @@ Audio output devices
     - ``outputid``: ID of the output. May change between executions
     - ``outputname``: Name of the output. It can be any.
     - ``outputenabled``: Status of the output. 0 if disabled, 1 if enabled.
+    - ``audio``: The format in which the device gets the audio:
+      ``samplerate:bits:channels``.  Only while the output is open.
+      Compare with ``audio`` in the response of :ref:`status
+      <command_status>`, which is the format of the song.
+    - ``bitperfect``: 1 if the hardware gets the samples of the song
+      as its decoder gave them: with the same sample rate and the same
+      channels, each sample with all of its bits (an integer may be in
+      a wider one), and with no resampling, no filter, no replay gain,
+      no software volume other than 100% and no cross-fading on the
+      way.  0 if something changes them, or if :program:`MPD` cannot
+      tell what happens behind the output plugin; right now only the
+      ``alsa`` plugin can, for a device which is the hardware itself
+      (``hw:``).  Only while the output is open.
+
+    Opening and closing an output does not emit an :ref:`idle
+    <command_idle>` event; what is sent here changes along with what
+    the ``player`` and ``mixer`` events tell.
 
 .. _command_outputset:
 

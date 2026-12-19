@@ -1,4 +1,6 @@
 ver 0.26 (not yet released)
+* protocol
+  - "outputs" shows the format in which a device gets the audio and whether playback is bit-perfect
 * input
   - tidal: new plugin to play Tidal streams (using OAuth)
 * database

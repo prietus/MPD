@@ -68,6 +68,22 @@ public:
 	}
 
 	/**
+	 * Does the hardware get the samples which Play() is given,
+	 * all of their bits and nothing else?  The plugin may lay
+	 * them out differently (e.g. pack them, swap their bytes or
+	 * send DSD over PCM), but neither it nor anything between it
+	 * and the hardware may convert, resample or mix them.
+	 *
+	 * This is about the device which is open; a plugin which
+	 * cannot tell returns false.
+	 *
+	 * This method must be thread-safe.
+	 */
+	virtual bool IsDirect() const noexcept {
+		return false;
+	}
+
+	/**
 	 * Manipulate a runtime attribute on client request.
 	 *
 	 * This method must be thread-safe.
